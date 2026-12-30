@@ -23,7 +23,7 @@ class SourceSearch(serializers.Serializer):
 def _sources(request, kind):
     if kind == 'course':
         return visible_courses(request)
-    return Note.objects.filter(user=request.user, deleted_at__isnull=True)
+    return Note.objects.filter(user=request.user, exclude_from_ai=False, deleted_at__isnull=True)
 
 
 class LearningMemorySourcesView(APIView):

@@ -8,8 +8,8 @@ import { tabDraft, saveTabDraft } from '@/lib/conversationRecovery';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
 
-type Material = { title: string; text?: string; url?: string; truncated?: boolean; kind?: string; id?: string; version?: string; pinned?: boolean };
-export type Origin = { message: number; action: 'branch' | 'edit' | 'explain' | 'regenerate'; excerpt?: string };
+export type Material = { title: string; chunk_id?: number; offset?: number; text?: string; url?: string; truncated?: boolean; kind?: string; id?: string; version?: string; pinned?: boolean };
+export type Origin = { message: number; action: 'branch' | 'edit' | 'explain' | 'regenerate' | 'reply'; basis?: 'original' | 'latest'; excerpt?: string };
 
 export function MaterialPreview({ item }: { item: Material }) {
   const [open, setOpen] = useState(false);
@@ -142,7 +142,7 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
   </div>;
   const images = items.filter(x => x.url).map(x => ({ url: x.url, alt: x.title }));
   const documents = items.filter(x => !x.url && !x.kind).map(({ title, text, truncated }) => ({ title, text, truncated }));
-  const references = items.filter(x => x.kind).map(({ kind, id, version }) => ({ kind, id, version }));
+  const references = items.filter(x => x.kind).map(({ kind, id, version, chunk_id, offset }) => ({ kind, id, version, chunk_id, offset }));
   const payload = { ...(images.length && { images }), ...(documents.length || references.length ? { chat_materials: { documents, references } } : {}) };
   return { panel, button, busy, upload, payload,
     clear: () => update(list => list.filter(x => x.pinned || !items.includes(x))),

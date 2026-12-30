@@ -59,7 +59,7 @@ def _authorized_title_inputs(messages, user_msg, assistant_msg, *, lock_transcri
     question_answers = reply_question_answers(answer)
     practice_reviews = reply_practice_reviews(answer)
     user = get_user_model().objects.filter(pk=user_msg.user_id, is_active=True).first()
-    if selection or not user:
+    if selection or not user or (answer['sources'] or {}).get('origin_message'):
         return None
     try:
         if (not has_capability(user, 'ai.assistant') or visible_course_ids(user, courses) != courses
@@ -83,8 +83,9 @@ def schedule_conversation_title(conversation, answer_id, expected_title):
     from ai_assistant.models import PendingConversationTitle
     from ai_assistant.services.runtime.ulr_outbox import publish_after_commit
 
+    PendingConversationTitle.objects.filter(conversation=conversation).delete()
     job = PendingConversationTitle.objects.create(conversation=conversation, answer_message_id=answer_id,
-                                                   expected_title=expected_title)
+                                                  expected_title=expected_title)
     publish_after_commit(publish_conversation_title, job.pk)
 
 
@@ -119,7 +120,7 @@ def generate_pending_title(job_id, conversation_id, user_id, bot_id, *, expected
 
 def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', ulr=False, answer_message_id=None,
                         pending_job=None):
-    """Synchronously generate a conversation title from the first exchange."""
+    """Generate a title from the chosen exchange while its authorization remains valid."""
     from ai_assistant.models import Conversation, AIChatMessage as Msg
 
     try:
@@ -197,11 +198,12 @@ def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', 
             if not title:
                 return None
             with transaction.atomic():
-                if not conversation.filter(title=expected_title).select_for_update().exists():
+                current = conversation.filter(title=expected_title).select_for_update().first()
+                if not current or (pending_job is not None and not current.auto_title):
                     return None
                 if _authorized_title_inputs(messages, user_msg, assistant_msg, lock_transcripts=True) != source_snapshot:
                     return None
-                updated = conversation.filter(title=expected_title).update(title=title)
+                updated = conversation.filter(title=expected_title).update(title=title, previous_titles=current.titles_before(title))
                 # Consume the claim with the title write, even if the title stays the same.
                 if pending_job is not None and not pending_job.delete()[0]:
                     transaction.set_rollback(True)
@@ -211,7 +213,8 @@ def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', 
             conversation, _ = Conversation.objects.get_or_create(
                 conversation_id=conversation_id, user_id=user_id, defaults={'bot_id': bot_id},
             )
-            if not Conversation.objects.filter(pk=conversation.pk, title=expected_title).update(title=title):
+            if not Conversation.objects.filter(pk=conversation.pk, title=expected_title).update(
+                    title=title, previous_titles=conversation.titles_before(title)):
                 return None
             logger.info("Generated title '%s' for conversation %s", title, conversation_id)
             return title

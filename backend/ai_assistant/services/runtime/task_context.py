@@ -42,18 +42,21 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     """Resolve history and sources only for the authenticated product turn."""
     from ai_assistant.services.runtime.ulr_history import chat_history, fit_history, scoped_history
     current = task_message(user, claims, message)
-    notes, sources = prepare_note_context(user, current.bot, current.conversation_id, message,
-                                          selection=current.metadata.get('note_selection', ''),
-                                          temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
+    materials = current.metadata.get('chat_materials', {})
+    origin = materials.get('origin', {})
+    only_original = origin.get('action') == 'reply' and origin.get('basis') == 'original'
+    notes, sources = ('', []) if only_original else prepare_note_context(
+        user, current.bot, current.conversation_id, message, selection=current.metadata.get('note_selection', ''),
+        temporary_ids=materials.get('temporary_note_ids', ()))
     course = current.metadata.get('course_context')
     course_text = course_context_text(SimpleNamespace(user=user, query_params={}), course) if course else ''
     note_versions = [(source['note_id'], source['version']) for source in sources]
     scope = {}
-    if materials := current.metadata.get('chat_materials'):
+    if materials:
         from .chat_materials import resolve
         scope['chat_materials'] = resolve(user, current.bot_id, materials)
     if reauthorize:
-        recent = scoped_history(user, current)[-history_limit:]
+        recent = [] if only_original else scoped_history(user, current)[-history_limit:]
         history = [row for row, *_ in recent]
         history_notes = set(note_versions).union(*(row.pop('note_versions', ()) for row in history))
         course_ids = {course['course_id']} if course else set()
@@ -68,8 +71,8 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
             'transcripts': sorted(transcripts),
         }
     else:
-        history = chat_history(user, current.bot, current.conversation_id, exclude_ids=(current.pk,), limit=history_limit)
-    if history_limit and not reauthorize:
+        history = [] if only_original else chat_history(user, current.bot, current.conversation_id, exclude_ids=(current.pk,), limit=history_limit)
+    if history_limit and not reauthorize and not only_original:
         from ai_assistant.services.decision.prism_execution import execution_view
         from ai_assistant.services.state.prism.prism_memory import context as prism_context, safely
         prism = execution_view(safely(prism_context, current, history))

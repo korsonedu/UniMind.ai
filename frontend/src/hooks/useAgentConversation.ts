@@ -71,6 +71,7 @@ export interface Message {
   has_teaching?: boolean;
   conversation_project?: number | null;
   conversation_pinned?: boolean;
+  conversation_archived?: boolean;
   metadata?: Record<string, unknown> & { card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
   streaming?: boolean;
   presenting?: boolean;
@@ -87,10 +88,11 @@ export interface ConversationSession {
   conversationId?: string;
   projectId?: number | null;
   isPinned?: boolean;
+  isArchived?: boolean;
   learningActivity?: LearningActivityReference;
 }
 
-export interface ConversationPatch { title?: string; is_pinned?: boolean; project_id?: number | null; }
+export interface ConversationPatch { title?: string; is_archived?: boolean; is_pinned?: boolean; project_id?: number | null; }
 
 type BlockActivity = LearningActivityReference & { block_id: number };
 
@@ -324,7 +326,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const firstUser = msgs.find(m => m.role === 'user');
       const label = title || (firstUser ? firstUser.content.slice(0, 30) + (firstUser.content.length > 30 ? '...' : '') : t('对话'));
       const lastMsg = msgs[msgs.length - 1];
-      return { id: sessionIdsRef.current.get(key)!, label, title, messages: lastMsg.message_count ? [] : msgs, messageCount: lastMsg.message_count, hasTeaching: lastMsg.has_teaching, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
+      return { id: sessionIdsRef.current.get(key)!, label, title, messages: lastMsg.message_count ? [] : msgs, messageCount: lastMsg.message_count, hasTeaching: lastMsg.has_teaching, lastTime: lastMsg.timestamp || '', conversationId: lastMsg.conversation_id, projectId: metadata?.project_id !== undefined ? metadata.project_id : lastMsg.conversation_project ?? null, isArchived: metadata?.is_archived ?? msgs.some(message => message.conversation_archived), isPinned: metadata?.is_pinned ?? msgs.some(message => message.conversation_pinned), learningActivity: metadata?.learning_activity };
     }).sort((a, b) => (Date.parse(a.lastTime) || 0) - (Date.parse(b.lastTime) || 0));
   }, []);
 
@@ -598,6 +600,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setConversationId(id);
     const next = (preferRemote && !streamsRef.current.has(id) ? session.messages : messageBuffersRef.current.get(id) ?? session.messages)
       .map(message => ({ ...message, conversation_id: id, visible: true }));
+    const opened = next.at(-1);
+    const startLesson = openedAfter !== undefined && opened?.metadata?.ulp && opened.metadata.ulp.revision > openedAfter &&
+      !generatingRef.current.has(id) && opened.content.includes('\n\n');
+    if (startLesson) opened._id = crypto.randomUUID();
     messagesRef.current = next;
     messageBuffersRef.current.set(id, next);
     setMessages(next);
@@ -606,13 +612,10 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setActiveSessionId(session.id);
     setProjectId(session.projectId ?? null);
     setSessionOpen(false);
-    const opened = next.at(-1);
-    if (openedAfter !== undefined && opened?.metadata?.ulp && opened.metadata.ulp.revision > openedAfter &&
-        !generatingRef.current.has(id) && opened.content.includes('\n\n')) {
+    if (startLesson) {
       const run = crypto.randomUUID();
       const active = () => generatingRef.current.get(id) === run;
       markGenerating(id, run);
-      opened._id = run + '_open';
       void presentLesson(id, opened, active).finally(() => { if (active()) markGenerating(id, null); });
     }
   }, [setConversationId, setProjectId, bot?.id, userId, options.courseId, markGenerating, presentLesson]);
@@ -747,6 +750,18 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
   }, [abortStream, setConversationId, setProjectId]);
 
+  const markImportant = useCallback(async (messageId: number, important: boolean) => {
+    const id = conversationIdRef.current;
+    const epoch = recoveryEpochRef.current;
+    try {
+      await api.patch('/ai/messages/' + messageId + '/', { important });
+      if (epoch !== recoveryEpochRef.current) return;
+      const next = updateConversationMessages(id, rows => rows.map(row => row.id !== messageId ? row :
+        { ...row, metadata: { ...row.metadata, important } }));
+      syncSession(id, next);
+    } catch { toast.error(t('标记保存失败，请重试。')); }
+  }, [updateConversationMessages, syncSession]);
+
   const handleUpdateSession = useCallback(async (session: ConversationSession, patch: ConversationPatch) => {
     if (!session.conversationId) return false;
     ++sessionsRevisionRef.current;
@@ -755,13 +770,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const { data } = await api.patch<ConversationPatch>(`/ai/conversations/${session.conversationId}/`, patch);
       if (epoch !== recoveryEpochRef.current) return false;
       ++sessionsRevisionRef.current;
-      sessionMetadataRef.current.set(session.conversationId, { ...sessionMetadataRef.current.get(session.conversationId), ...patch, is_pinned: data.is_pinned, project_id: data.project_id });
-      const updateMessage = (message: Message) => ({ ...message, conversation_title: data.title || message.conversation_title, conversation_project: data.project_id, conversation_pinned: data.is_pinned });
+      sessionMetadataRef.current.set(session.conversationId, { ...sessionMetadataRef.current.get(session.conversationId), ...patch, is_pinned: data.is_pinned, is_archived: data.is_archived, project_id: data.project_id });
+      const updateMessage = (message: Message) => ({ ...message, conversation_title: data.title || message.conversation_title, conversation_project: data.project_id, conversation_archived: data.is_archived, conversation_pinned: data.is_pinned });
       const buffered = messageBuffersRef.current.get(session.conversationId);
       const patched = (buffered ?? messagesRef.current).map(updateMessage);
       if (buffered) messageBuffersRef.current.set(session.conversationId, patched);
       setSessions(previous => previous.map(item => item.conversationId === session.conversationId
-        ? { ...item, title: data.title || item.title, label: data.title || item.label, projectId: data.project_id, isPinned: data.is_pinned, messages: item.messages.map(updateMessage) } : item));
+        ? { ...item, title: data.title || item.title, label: data.title || item.label, projectId: data.project_id, isArchived: data.is_archived, isPinned: data.is_pinned, messages: item.messages.map(updateMessage) } : item));
       if (conversationIdRef.current === session.conversationId) {
         if (data.project_id !== undefined) setProjectId(data.project_id);
         messagesRef.current = patched;
@@ -1506,7 +1521,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     handleRefreshSessions,
     handleDeleteSession,
     deleteMessages,
-    syncFeedback,
+    syncFeedback, markImportant,
     handleUpdateSession,
     handleReset,
     recoverMissingConversation,

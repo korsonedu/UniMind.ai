@@ -405,10 +405,13 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if learning_diagnostics.active():
                     learning_diagnostics.capture(current, answer)
                 title = conversation.title
+                topic_change = conversation.auto_title and message.strip().lower().startswith((
+                    '换个话题', '换一个话题', '接下来讨论', '接下来我们讨论', '接下来学习', '转到另一个问题',
+                    'new topic', "let's switch to ", "let's discuss "))
                 needs_title = not title
                 if not title:
                     title = ' '.join(message.split())[:80 if request_language(request) == 'en' else 15]
-                conversations.update(title=title, updated_at=timezone.now())
+                conversations.update(title=title, auto_title=needs_title or conversation.auto_title, updated_at=timezone.now())
                 payload = {'done': True, 'full_content': content, 'message_id': answer.pk,
                     'user_message': user_event, 'conversation_title': title, 'metadata': metadata,
                     'engine': metadata['engine'], 'trace_id': trace_id}
@@ -419,7 +422,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 confirmed = confirm_ai_call(reservation, response=payload)
                 if confirmed.status != 'succeeded' or confirmed.attempt_id != reservation.attempt_id:
                     raise DshUnavailable()
-                if needs_title and native_only:
+                if native_only and (needs_title or topic_change):
                     schedule_conversation_title(conversation, answer.pk, title)
                 if (ulr and (native_only or getattr(settings, 'UNIMIND_DSH_MEMORY_ENABLED', False))
                         and feature_access.can_use_learning_context(user) and not conversation_uses_notes(user, conversation_id)):
@@ -438,7 +441,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     generated = sync_generate_title(str(conversation_id), user.pk, bot.pk, expected_title=title,
                                                     **({'ulr': True} if ulr else {}))
                     if generated and not ulr:
-                        Conversation.objects.filter(user=user, conversation_id=conversation_id, title=title).update(title=generated)
+                        Conversation.objects.filter(user=user, conversation_id=conversation_id, auto_title=True, title=title).update(
+                            title=generated, previous_titles=conversation.titles_before(generated))
                     payload['conversation_title'] = Conversation.objects.get(user=user, conversation_id=conversation_id).title
                     AIUsageReservation.objects.filter(pk=reservation.pk, status='succeeded',
                         response__message_id=answer.pk).update(response=payload)

@@ -1,8 +1,10 @@
+import { notesApi } from '@/lib/notes';
+import type { Material } from './ChatMaterials';
 import api from '@/lib/api';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, FolderOpen, DotsThree, MapTrifold, PencilSimple, PencilSimpleLine, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { useWorkspaceSidebarHost } from './WorkspaceSidebar';
@@ -41,6 +43,8 @@ export interface ProjectSidebarNavigation {
   onDropExcerpt?: (text: string) => void;
 }
 
+type SearchHit = Material & { conversation_id?: string; project_id?: number; block_id?: number; locator?: string; build_id?: string };
+
 interface Props extends SessionSidebarProps {
   initialInstructions?: string;
   deleteReflow?: RefObject<ListReflowCarry | undefined>;
@@ -59,17 +63,36 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const mobileHistory = isMobile && !showProjects;
   const [droppingExcerpt, setDroppingExcerpt] = useState(false);
   const searchHost = useWorkspaceSidebarHost()?.searchHost;
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState('对话');
+  const [hits, setHits] = useState<SearchHit[]>();
+  const [searchFailed, setSearchFailed] = useState(false);
+  const current = sessions.find(row => row.id === activeSessionId);
+  const term = query.trim().toLowerCase();
+  const searchTabs = ['对话', ...(current ? ['本对话'] : []), '重要观点', '项目', '笔记', '知识点', '资料', '学习成果', '已收纳'];
   const [matches, setMatches] = useState<string[]>([]);
   useEffect(() => {
-    if (!query.trim()) return;
+    setHits(undefined);
+    setMatches([]);
+    setSearchFailed(false);
+    if (['项目', '本对话', '已收纳'].includes(scope) || (!term && scope === '对话')) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void api.get<string[]>('/ai/history/', { params: { summary: 1, search: query.trim() }, signal: controller.signal })
-        .then(({ data }) => { if (!controller.signal.aborted) setMatches(data); }).catch(() => {});
-    }, 250);
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      try {
+        if (scope === '对话') {
+          const { data } = await api.get<string[]>('/ai/history/', { params: { summary: 1, search: term }, signal });
+          if (!signal.aborted) setMatches(data);
+        }
+        const data: SearchHit[] = scope === '笔记'
+          ? (await notesApi.lookup({ q: term }, signal)).map(note => ({ id: String(note.id), title: note.title || t('未命名笔记') }))
+          : (await api.get<SearchHit[]>('/ai/chat/references/', { params: { kind: scope, q: term }, signal })).data;
+        if (!signal.aborted) setHits(data);
+      } catch { if (!signal.aborted) setSearchFailed(true); }
+    }, 220);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [query]);
+  }, [term, scope]);
   const [searchOpen, setSearchOpen] = useState(false);
   const results = useRef<HTMLElement>(null);
   const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
@@ -137,9 +160,10 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, initialInstructions]);
   const projectsId = useId();
   // Keep block chats available through the graph, including older sessions matched after loading it.
-  const ordered = sessions
+  const all = sessions
     .filter(session => session.learningActivity?.block_id == null && !projectNavigation?.blockIdBySession.has(session.id))
     .reverse().sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned));
+  const ordered = all.filter(row => !row.isArchived);
   const historyGroups = new Map<string, ConversationSession[]>();
   if (mobileHistory) {
     const day = new Date();
@@ -154,11 +178,37 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       else historyGroups.set(key, [session]);
     }
   }
-  const filtered = ordered.filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = (scope === '已收纳' ? all.filter(row => row.isArchived) : scope === '对话' ? (term ? all : ordered) : [])
+    .filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(term));
+  const found: SearchHit[] = scope === '本对话' ? (current?.messages ?? [])
+    .filter(row => row.id && !row.toolStep && !row.streaming && (term ? row.content.toLowerCase().includes(term) : row.role === 'user' || row.metadata?.important))
+    .map(row => ({ id: String(row.id), conversation_id: current?.conversationId, title: (row.metadata?.important ? '★ ' : '') + (row.role === 'user' ? t('我') : t('小宇')), text: row.content }))
+    : scope === '项目' ? controls.projects.filter(row => row.name.toLowerCase().includes(term)).map(row => ({ project_id: row.id, title: row.name }))
+    : scope === '已收纳' || (scope === '对话' && !term) ? [] : hits ?? [];
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
   const select = (session: ConversationSession) => {
     if (searchOpen && session.projectId) setExpanded(session.projectId, true);
     onSelect(session);
+    setSearchOpen(false);
+  };
+  const openHit = (hit: SearchHit) => {
+    if (hit.conversation_id) {
+      const row = sessions.find(session => session.conversationId === hit.conversation_id);
+      if (!row) return;
+      select(row);
+      setSearchParams(previous => { previous.set('message', hit.id!); return previous; }, { replace: true });
+    } else if (scope === '笔记') navigate('/notes/' + hit.id);
+    else if (hit.project_id) {
+      const params = new URLSearchParams({ project: String(hit.project_id) });
+      if (scope === '资料') {
+        params.set('source', hit.id!);
+        if (hit.chunk_id) params.set('chunk', String(hit.chunk_id));
+      }
+      if (scope === '学习成果') params.set('artifact', hit.id!);
+      if (scope === '知识点' && hit.block_id) params.set('block', String(hit.block_id));
+      if (scope !== '项目') params.set('resourceProject', String(hit.project_id));
+      navigate('/xiaoyu?' + params);
+    }
     setSearchOpen(false);
   };
   const update = async (session: ConversationSession, patch: ConversationPatch) => {
@@ -199,6 +249,8 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
+        <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_archived: !session.isArchived })}>
+          <Folder size={15} />{session.isArchived ? t('移出收纳') : t('收纳对话')}</Item>
         <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!session.hasTeaching || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
@@ -236,7 +288,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const searchDialog = (
       <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
         <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={isMobile ? 18 : 16} /></button></Dialog.Trigger>
-        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" onTouchEnd={isMobile ? event => event.preventDefault() : undefined} /><Dialog.Content className="um-native-agent um-agent-search-dialog" onCloseAutoFocus={() => setQuery('')}>
+        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" onTouchEnd={isMobile ? event => event.preventDefault() : undefined} /><Dialog.Content className="um-native-agent um-agent-search-dialog" onCloseAutoFocus={() => { setQuery(''); setMatches([]); setScope('对话'); }}>
           <Dialog.Title className="sr-only">{t('搜索对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('按标题或对话内容搜索所有项目。')}</Dialog.Description>
           <div className={isMobile ? 'um-mobile-history-search' : 'um-agent-search'}>
             <label className={isMobile ? 'um-agent-search' : 'contents'}>
@@ -248,11 +300,28 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                 }
                 setMatches([]);
                 setQuery(event.target.value);
-              }} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} />
+              }} placeholder={t('搜索标题或正文…')} aria-label={t('搜索标题或对话内容')} />
             </label>
             <Dialog.Close asChild><button className={isMobile ? undefined : 'um-agent-icon-button'} aria-label={t('关闭搜索')}>{isMobile ? t('取消') : <X size={16} />}</button></Dialog.Close>
           </div>
-          <nav ref={results} aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
+          <div className="flex flex-wrap gap-1 border-b p-2 text-xs">{searchTabs.map(tab =>
+            <button key={tab} className="rounded-md px-2 py-1.5 aria-pressed:bg-muted" aria-pressed={scope === tab}
+              onClick={() => { setScope(tab); setHits(undefined); setMatches([]); }}>{t(tab)}</button>)}</div>
+          <nav ref={results} aria-label={t('搜索结果')}>
+            {found.map(hit => {
+              const at = Math.max(0, (hit.text?.toLowerCase().indexOf(term) ?? 0) - 22);
+              const snippet = hit.text?.slice(at, at + 160);
+              const canOpen = hit.conversation_id ? sessions.some(row => row.conversationId === hit.conversation_id) : scope === '笔记' || hit.project_id;
+              const content = <><span className="line-clamp-1">{hit.title} {hit.locator}</span>
+                {snippet && !hit.title.includes(snippet) && <small className="line-clamp-2 text-muted-foreground">{snippet}</small>}</>;
+              return canOpen ? <button key={hit.id || hit.project_id} onClick={() => openHit(hit)}
+                className="block w-full rounded-lg p-2 text-left text-sm hover:bg-muted">{content}</button>
+                : <details key={hit.id} className="p-2 text-sm"><summary>{hit.title}</summary>{hit.text}</details>;
+            })}
+            <ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>
+            {searchFailed ? <p role="alert">{t('搜索失败，请重试。')}</p> : !found.length && !filtered.length &&
+              <p className="um-agent-empty">{!hits && !['项目', '已收纳', '本对话'].includes(scope) && (term || scope !== '对话') ? t('搜索中…') : t('暂无匹配内容')}</p>}
+          </nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
   );

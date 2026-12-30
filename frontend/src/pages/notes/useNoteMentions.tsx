@@ -60,7 +60,7 @@ export function useNoteMentions({ draftKey, enabled, disabled, botId, conversati
       try {
         const [ids, folders] = await Promise.all([notesApi.references(botId, conversationId, controller.signal), notesApi.notebooks()]);
         const selected = [...new Set([...ids, ...tabDraft<number[]>(key, [])])];
-        const notes = selected.length ? await notesApi.lookup({ ids: selected.join(',') }, controller.signal) : [];
+        const notes = selected.length ? await notesApi.lookup({ for_ai: 1, ids: selected.join(',') }, controller.signal) : [];
         if (!controller.signal.aborted && current()) { store.update({ notes, pinned: ids, ready: true }); setBooks(folders); }
       } catch (error) {
         if (controller.signal.aborted || !current()) return;
@@ -97,7 +97,7 @@ export function useNoteMentions({ draftKey, enabled, disabled, botId, conversati
     if (queryText === undefined || !key) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      void notesApi.lookup({ q: queryText }, controller.signal).then(notes => {
+      void notesApi.lookup({ for_ai: 1, q: queryText }, controller.signal).then(notes => {
         if (!controller.signal.aborted) { setMatches(notes); setSearchState('ready'); }
       }).catch(() => { if (!controller.signal.aborted) setSearchState('error'); });
     }, 120);
@@ -146,7 +146,7 @@ export function useNoteMentions({ draftKey, enabled, disabled, botId, conversati
     const session = store.getSnapshot();
     if (!current() || !session.ready || session.error) throw new Error(session.error || t('笔记引用正在加载，请稍后重试。'));
     if (!session.notes.length) return;
-    const latest = await notesApi.lookup({ ids: session.notes.map(note => note.id).join(',') });
+    const latest = await notesApi.lookup({ for_ai: 1, ids: session.notes.map(note => note.id).join(',') });
     if (!current()) throw new Error(t('会话已切换，请重新发送。'));
     if (latest.length !== session.notes.length) throw new Error(t('引用的笔记已不可用，请移除后重试。'));
     store.update({ notes: latest });

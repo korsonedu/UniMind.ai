@@ -24,11 +24,14 @@ class Reference(serializers.Serializer):
     kind = serializers.ChoiceField(choices=['对话', '分支', '资料', '知识点', '学习成果', '课程'])
     id = serializers.CharField(max_length=64)
     version = serializers.CharField(max_length=64)
+    chunk_id = serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1, required=False)
+    offset = serializers.IntegerField(min_value=0, max_value=2 ** 31 - 1, required=False)
 
 
 class Origin(serializers.Serializer):
     message = serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1)
-    action = serializers.ChoiceField(choices=['branch', 'edit', 'explain', 'regenerate'])
+    action = serializers.ChoiceField(choices=['branch', 'edit', 'explain', 'regenerate', 'reply'])
+    basis = serializers.ChoiceField(choices=['original', 'latest'], required=False)
     excerpt = serializers.CharField(max_length=3000, required=False, allow_blank=True)
 
 
@@ -39,13 +42,15 @@ class ChatMaterials(serializers.Serializer):
     origin = Origin(required=False)
 
 
-def lookup(user, kind, term='', pk=None):
-    if kind in ('对话', '分支'):
+def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
+    if kind in ('对话', '分支', '重要观点'):
         rows = AIChatMessage.objects.filter(user=user, bot__is_xiaoyu=True).exclude(content='[Thinking...]')
         if kind == '分支':
             branches = rows.filter(metadata__chat_materials__origin__action='branch').values('conversation_id')
             rows = rows.filter(conversation_id__in=branches)
-        rows = rows.filter(role__in=['user', 'assistant'] if term or pk else ['user'])
+        if kind == '重要观点':
+            rows = rows.filter(metadata__important=True)
+        rows = rows.filter(role__in=['user', 'assistant'] if term or pk or kind == '重要观点' else ['user'])
         rows = rows.order_by('-pk')
         title = body = 'content'
     elif kind == '课程':
@@ -56,7 +61,8 @@ def lookup(user, kind, term='', pk=None):
     elif not is_personal_space(user):
         return
     elif kind == '知识点':
-        rows = TreeAtomPoint.objects.filter(build__in=visible_builds(user).filter(created_by=user))
+        rows = TreeAtomPoint.objects.filter(build__in=visible_builds(user).filter(created_by=user)).select_related(
+            'build', 'block_assignment__step')
         title, body = 'name', 'goal_statement'
     elif kind in ('资料', '学习成果'):
         model = ProjectSource if kind == '资料' else ProjectStudioArtifact
@@ -75,10 +81,13 @@ def lookup(user, kind, term='', pk=None):
         except (ValueError, OverflowError) as exc:
             raise ValidationError('引用标识无效。') from exc
     if term:
-        rows = rows.filter(Q(**{title + '__icontains': term}) | Q(**{body + '__icontains': term}))
+        condition = Q(**{title + '__icontains': term}) | Q(**{body + '__icontains': term})
+        if kind == '资料':
+            condition |= Q(pk__in=rows.filter(chunks__content__icontains=term).values('pk'))
+        rows = rows.filter(condition)
     for row in rows[:10]:
         extra = {}
-        if kind in ('对话', '分支'):
+        if kind in ('对话', '分支', '重要观点'):
             if row.role == 'assistant':
                 from .ulr_history import require_origin
                 try:
@@ -87,15 +96,37 @@ def lookup(user, kind, term='', pk=None):
                     continue
             extra['conversation_id'] = str(row.conversation_id)
         name, text = getattr(row, title)[:120], getattr(row, body) or ''
+        if kind in ('资料', '学习成果'):
+            extra['project_id'] = row.project_id
+        if kind == '知识点':
+            extra['project_id'] = row.build.project_id
+            extra['build_id'] = str(row.build_id)
+            if hasattr(row, 'block_assignment'):
+                extra['block_id'] = row.block_assignment.step.block_id
         if kind == '资料':
-            text = '\n'.join(row.chunks.values_list('content', flat=True)[:5])
+            chunks = row.chunks.order_by('chunk_index')
+            hit = chunks.filter(pk=chunk_id).first() if chunk_id else (
+                chunks.filter(content__icontains=term).first() if term else None)
+            if chunk_id and not hit:
+                continue
+            if hit:
+                text = hit.content
+                extra.update(chunk_id=hit.pk, locator=hit.locator_label)
+            else:
+                text = '\n'.join(chunks.values_list('content', flat=True)[:5])
         if kind == '学习成果' and row.source_ids:
             available = row.project.workbench_sources.filter(user=user, status='ready', pk__in=row.source_ids)
             if available.count() != len(set(row.source_ids)) or available.filter(updated_at__gt=row.updated_at).exists():
                 continue
-        text = text[:3000]
+        start = max(0, text.lower().find(term.lower()) - 60) if term else offset
+        if start:
+            extra['offset'] = start
+        text = text[start:start + 3000]
+        version = name + '\n' + text
+        if kind in ('资料', '学习成果'):
+            version += f"\n{row.updated_at.isoformat()}:{extra.get('chunk_id', '')}"
         yield {**extra, 'kind': kind, 'title': name, 'text': text, 'id': str(row.pk),
-               'version': sha256((name + '\n' + text).encode()).hexdigest()}
+               'version': sha256(version.encode()).hexdigest()}
 
 
 def resolve(user, bot_id, materials):
@@ -112,13 +143,14 @@ def resolve(user, bot_id, materials):
         excerpt = origin.get('excerpt') or ''
         at = max(0, row.content.find(excerpt) - 800) if excerpt else 0
         result['origin'] = {**origin, 'role': row.role, 'content': row.content[at:at + 4000]}
-        if row.role == 'assistant' and origin['action'] in ('explain', 'regenerate'):
+        if row.role == 'assistant' and origin['action'] in ('explain', 'regenerate', 'reply'):
             prompt = AIChatMessage.objects.filter(user=user, bot_id=bot_id, conversation_id=row.conversation_id,
                                                    pk__lt=row.pk, role='user').order_by('-pk').first()
             if prompt:
                 result['origin']['question'] = prompt.content[:4000]
     for ref in materials.get('references', []):
-        found = next(lookup(user, ref['kind'], pk=ref['id']), None)
+        found = next(lookup(user, ref['kind'], pk=ref['id'], chunk_id=ref.get('chunk_id'),
+                            offset=ref.get('offset', 0)), None)
         if not found or found['version'] != ref['version']:
             raise PermissionDenied('引用已更新或不可用，请重新选择。')
         result.setdefault('references', []).append(found)

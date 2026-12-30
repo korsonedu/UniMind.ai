@@ -212,7 +212,7 @@ def current_note_versions(user, bot_id, conversation_id, note_ids, temporary_ids
         return {}
     from notes.models import Note, NoteAISettings
 
-    available = Note.objects.filter(user=user, deleted_at__isnull=True, pk__in=note_ids)
+    available = Note.objects.filter(user=user, exclude_from_ai=False, deleted_at__isnull=True, pk__in=note_ids)
     if not NoteAISettings.objects.filter(user=user, enabled=True).exists():
         available = available.filter(Q(pk__in=temporary_ids) | Q(
             conversation_references__user=user, conversation_references__bot_id=bot_id,

@@ -62,7 +62,7 @@ def recall(project, learner, topic='', *, current_message=None, include_notes=Tr
         pk=path.get('version_id'), knowledge_map__user=learner).first()
 
     visible, messages = _scope(project, learner)
-    notes = Note.objects.filter(user=learner, deleted_at__isnull=True)
+    notes = Note.objects.filter(user=learner, exclude_from_ai=False, deleted_at__isnull=True)
     if note_versions is not None:
         authorized_notes = Q(pk__in=[])
         for note_id, note_version in note_versions:

@@ -7,15 +7,16 @@ export type CardReply = { message_id: number; card: number; option: number };
 export const AgentReplyContext = createContext<{
   boardText?: string;
   presenting?: boolean;
+  markImportant?: (id: number, important: boolean) => void;
   revise?: (message: number, action: 'edit' | 'explain' | 'regenerate', text: string) => void;
   locate?: (id: number, conversation?: string, quote?: string) => void;
   mobileLearning?: LearningWorkspace;
   onReply?: (value: string) => void;
-  quoteMessage?: (quote: string) => void;
+  quoteMessage?: (quote: string, message?: number) => void;
   selection?: {
     ids: number[] | null;
     toggle: (id: number) => void;
-    start: (id: number, share: boolean) => void;
+    start: (id: number, share: boolean, notes?: boolean) => void;
   };
   singleChoice?: { selected?: number; send: (text: string, option: number) => Promise<void> };
   projectId?: number | null;

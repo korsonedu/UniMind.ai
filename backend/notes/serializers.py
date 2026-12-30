@@ -40,7 +40,7 @@ class NoteSerializer(OwnedRelationsMixin, serializers.ModelSerializer):
     class Meta:
         model = Note
         fields = [
-            'id', 'title', 'content', 'notebook', 'tags', 'is_favorite', 'version', 'deleted_at', 'updated_at',
+            'id', 'title', 'content', 'notebook', 'tags', 'is_favorite', 'exclude_from_ai', 'version', 'deleted_at', 'updated_at',
             'backlinks', 'capture_kind', 'capture_project_id', 'capture_block_code', 'capture_source_url',
         ]
         read_only_fields = ['deleted_at', 'updated_at']

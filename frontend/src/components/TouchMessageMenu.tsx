@@ -45,7 +45,7 @@ export function TouchMessageMenu({ children, text, messageId, feedback, onFeedba
         </ContextMenuItem>
         {quoteMessage && <ContextMenuItem onSelect={() => {
           const excerpt = text.trim().replace(/\s+/g, ' ');
-          requestAnimationFrame(() => quoteMessage(`> ${excerpt.length > 240 ? excerpt.slice(0, 240) + '…' : excerpt}\n\n`));
+          requestAnimationFrame(() => quoteMessage(`> ${excerpt.length > 240 ? excerpt.slice(0, 240) + '…' : excerpt}\n\n`, messageId));
         }}><ArrowUUpLeft />{t('回复')}</ContextMenuItem>}
         <ContextMenuItem onSelect={() => setSelecting(bubble.current ?? false)}><CursorText />{t('选择')}</ContextMenuItem>
         {onFeedback && <>

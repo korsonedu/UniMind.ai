@@ -24,7 +24,7 @@ import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
-import ChatBubble, { saveChatExcerpt } from '@/components/ChatBubble';
+import ChatBubble, { saveChatExcerpts } from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
 import type { LearningWorkspace } from './LearningWorkspace';
@@ -309,7 +309,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
   const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
   const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
-    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages);
+    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages,
+    rows => saveChatExcerpts(conversationId, projectId, rows));
   const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas;
   const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
   const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
@@ -771,7 +772,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         </fieldset>
       </div>
     ),
-    panel: <>{queue}{edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
+    panel: <>{queue}{edit?.action === 'reply' ? <div className="flex w-full items-center gap-2 rounded-lg bg-muted p-2 text-xs">
+      <span className="min-w-0 flex-1 truncate">{edit.excerpt}</span>
+      <select aria-label={t('讨论依据')} value={edit.basis} className="bg-transparent"
+        onChange={e => setEdit({ ...edit, basis: e.target.value as Origin['basis'] })}>
+        <option value="latest">{t('结合后续讨论')}</option><option value="original">{t('只看原话')}</option>
+      </select>
+      <button aria-label={t('取消回复')} onClick={() => setEdit(undefined)}>×</button>
+    </div> : edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
     actions: <>{enableNoteMentions && materials.button}{quotaIndicator}{compactSendButton}</>,
   };
   const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
@@ -1162,11 +1170,13 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId, mobileLearning,
-            quoteMessage: !canSend ? undefined : quote => {
-              setInput(quote + input);
+            quoteMessage: !canSend ? undefined : (quote, message) => {
+              if (message && enableNoteMentions) setEdit({ message, action: 'reply', basis: 'latest', excerpt: quote.replace(/^> /gm, '').trim() });
+              else setInput(quote + input);
               nativeInputRef.current?.focus({ preventScroll: true });
             },
             selection,
+            markImportant: enableNoteMentions ? chat.markImportant : undefined,
             locate: (id, conversation = conversationId, quote) => {
               const session = sessions.find(row => row.conversationId === conversation);
               if (conversation !== conversationId && session) wrappedLoadSession(session);
@@ -1290,7 +1300,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
         {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions pane={scrollRef.current}
-          save={excerpt => void saveChatExcerpt(conversationId, projectId, excerpt.message, excerpt.range.toString())}
+          save={excerpt => {
+            const row = messages.find(item => item.id === excerpt.message);
+            if (row) void saveChatExcerpts(conversationId, projectId, [{ ...row, content: excerpt.range.toString() }]);
+          }}
           open={(excerpt, explain) => {
             setBranch({ excerpt, explain, scroll: scrollRef.current?.scrollTop ?? 0 });
             window.getSelection()?.removeAllRanges();

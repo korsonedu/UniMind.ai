@@ -433,8 +433,10 @@ class AIChatListView(generics.ListAPIView):
         from django.db.models.functions import Substr
         messages = self.get_queryset().order_by().exclude(content='[Thinking...]')
         if term := request.query_params.get('search', '').strip():
-            return Response(list(messages.filter(content__icontains=term).values_list(
-                'conversation_id', flat=True).distinct()))
+            titled = Conversation.objects.filter(user=request.user).filter(
+                Q(previous_titles__icontains=term) | Q(title__icontains=term)).values('conversation_id')
+            return Response(list(messages.filter(Q(content__icontains=term) | Q(conversation_id__in=titled))
+                                 .values_list('conversation_id', flat=True).distinct()))
         rows = list(messages.values('conversation_id').annotate(
             count=Count('pk'), first=Min('pk', filter=Q(role='user')), last=Max('timestamp'),
             teaching=Count('pk', filter=Q(role='assistant', metadata__has_key='ulp')),
@@ -443,7 +445,7 @@ class AIChatListView(generics.ListAPIView):
             'pk', Substr('content', 1, 31)))
         details = {row.conversation_id: row for row in Conversation.objects.filter(
             user=request.user, conversation_id__in=[item['conversation_id'] for item in rows]
-        ).only('conversation_id', 'title', 'project_id', 'is_pinned')}
+        ).only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived')}
         summaries = []
         for row in rows:
             conversation = details.get(row['conversation_id'])
@@ -452,6 +454,7 @@ class AIChatListView(generics.ListAPIView):
                 'content': previews.get(row['first'], ''), 'message_count': row['count'],
                 'has_teaching': bool(row['teaching']), 'conversation_title': conversation.title if conversation else '',
                 'conversation_pinned': bool(conversation and conversation.is_pinned),
+                'conversation_archived': bool(conversation and conversation.is_archived),
                 'conversation_project': conversation.project_id if conversation else None,
             })
         return Response(summaries)
@@ -459,7 +462,7 @@ class AIChatListView(generics.ListAPIView):
     serializer_class = AIChatMessageSerializer
     permission_classes = [IsMember]
     def get_queryset(self):
-        from django.db.models import OuterRef, Subquery
+        from django.db.models import Exists, OuterRef, Subquery
 
         bot_id = self.request.query_params.get('bot_id')
         conversation_id = self.request.query_params.get('conversation_id')
@@ -495,12 +498,23 @@ class AIChatListView(generics.ListAPIView):
         project_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('project_id')[:1]
         qs = qs.annotate(_conversation_project=Subquery(project_subquery))
         pinned_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('is_pinned')[:1]
-        qs = qs.annotate(_conversation_pinned=Subquery(pinned_subquery))
+        archived = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id'), is_archived=True)
+        qs = qs.annotate(_conversation_pinned=Subquery(pinned_subquery), _conversation_archived=Exists(archived))
         return qs
 
 
 class AIChatMessageDeleteView(APIView):
     permission_classes = [IsMember]
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        important = serializers.BooleanField().run_validation(request.data.get('important'))
+        row = get_object_or_404(AIChatMessage.objects.select_for_update(), user=request.user, pk=pk,
+                                bot__is_xiaoyu=True, role__in=['user', 'assistant'])
+        row.metadata = {**row.metadata, 'important': important}
+        row.save(update_fields=['metadata'])
+        return Response({'important': important})
 
     def delete(self, request, pk):
         return self._delete(request, {pk})
@@ -534,6 +548,7 @@ class AIChatMessageDeleteView(APIView):
                 | Q(response__metadata__learning_turn__message_id__in=ids),
             ).update(response={'deleted': True})
             messages.delete()
+            Conversation.objects.filter(user=request.user, conversation_id=conversation_id).update(previous_titles='')
         return Response(status=204)
 
 

@@ -256,10 +256,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         emit({'type': 'thinking_stage', 'stage': 'tools'})
     source_context = task_context_data(user, chat_context, message, history_limit=0)
     turn_state = {}
-    history, history_window_evicted, referenced_source = scoped_history_window(
-        user, current, include_continuation=not task and not quick_qa,
-        include_workbench=True, recall_message=message, turn_state=turn_state,
-    )
+    origin = source_context.get('chat_materials', {}).get('origin', {})
+    only_original = origin.get('action') == 'reply' and origin.get('basis') == 'original'
+    if only_original:
+        history, history_window_evicted, referenced_source = [], False, None
+    else:
+        history, history_window_evicted, referenced_source = scoped_history_window(
+            user, current, include_continuation=not task and not quick_qa,
+            include_workbench=True, recall_message=message, turn_state=turn_state,
+        )
     citation_rows = list(source_context.get('note_citations', ()))
     latest_history = history[-1] if history else None
     continuation = latest_history[0].get('continuation') if latest_history else None
@@ -397,6 +402,11 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             cards.append(data_card('Saved evaluation' if english else '查看原作答与评阅',
                 [item('Graded items' if english else '已评阅得分', f'{score:g}/{maximum:g}')],
                 ('Open original task' if english else '打开原任务', href), provenance))
+    if only_original:
+        include_memory = False
+        turn_context.pop('memory', None)
+    if origin.get('action') == 'reply':
+        turn_context['instructions'].append(workbench_prompt('reply_original.txt' if only_original else 'reply_latest.txt'))
     memory_items = memory['items'] if include_memory else []
     if memory_items:
         turn_context['memory_items'] = memory_items
@@ -565,7 +575,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     active_project = (focused_turn and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
                       and snapshot.get('goal') and snapshot.get('next_action'))
     resume_project = resume and active_project
-    if (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
+    if not only_original and (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
         from ai_assistant.services.state.sdtm.ulr_memory import scoped_conditions
         if conditions := scoped_conditions(memory):
             turn_context['memory'] = conditions
@@ -786,6 +796,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         check_active()
         if monotonic() >= deadline:
             raise ULRTurnUnavailable()
+        if only_original and name in ('recall_learning', 'read_learning_source'):
+            return json.dumps({'error': '本轮仅依据所选原话。'}, ensure_ascii=False)
         if quick_qa and (name not in quick_tools and name not in available_programs and name != 'find_learning_tools'
                          or name == KNOWLEDGE_TOOL and arguments.get('action') == 'probe'):
             return json.dumps({'error': '本轮未授权该学习操作。'}, ensure_ascii=False)

@@ -48,7 +48,7 @@ def understand_user_notes(user_id, epoch, after_id=0):
     settings = NoteAISettings.objects.filter(user_id=user_id, enabled=True, epoch=epoch).select_related('user').first()
     if not settings or not xiaoyu_bot(settings.user):
         return
-    notes = list(Note.objects.filter(user_id=user_id, deleted_at__isnull=True, pk__gt=after_id).order_by('pk')[:50])
+    notes = list(Note.objects.filter(user_id=user_id, exclude_from_ai=False, deleted_at__isnull=True, pk__gt=after_id).order_by('pk')[:50])
     for note in notes:
         schedule_note(note)
     if len(notes) == 50:
@@ -63,7 +63,7 @@ def recover_note_understandings():
     cursor = 'notes:recovery:last-id'
 
     stale = timezone.now() - timedelta(minutes=5)
-    notes = Note.objects.filter(user__noteaisettings__enabled=True, deleted_at__isnull=True).filter(
+    notes = Note.objects.filter(user__noteaisettings__enabled=True, exclude_from_ai=False, deleted_at__isnull=True).filter(
         Q(understanding__isnull=True) | ~Q(understanding__epoch=F('user__noteaisettings__epoch'))
         | ~Q(understanding__version=F('version'))
         | Q(understanding__status__in=['pending', 'failed'], understanding__attempts__lt=3, updated_at__lt=stale)
@@ -78,7 +78,7 @@ def recover_note_understandings():
 
 
 def current_locked(note_id, version, epoch, signature):
-    note = Note.objects.select_for_update().filter(pk=note_id, version=version, deleted_at__isnull=True).select_related('user').first()
+    note = Note.objects.select_for_update().filter(pk=note_id, version=version, exclude_from_ai=False, deleted_at__isnull=True).select_related('user').first()
     if not note or content_signature(note) != signature:
         return None
     settings = NoteAISettings.objects.select_for_update().filter(user_id=note.user_id, enabled=True, epoch=epoch).first()

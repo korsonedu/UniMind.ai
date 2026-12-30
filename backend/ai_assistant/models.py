@@ -436,6 +436,9 @@ class Conversation(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     bot = models.ForeignKey('Bot', on_delete=models.CASCADE)
     title = models.CharField(max_length=120, blank=True, default='')
+    auto_title = models.BooleanField(default=False, db_default=False)
+    previous_titles = models.TextField(blank=True, default='', db_default='')
+    is_archived = models.BooleanField(default=False, db_default=False)
     is_pinned = models.BooleanField(default=False)
     project = models.ForeignKey(ConversationProject, on_delete=models.CASCADE, null=True, blank=True, related_name='conversations')
     knowledge_block_id = models.PositiveBigIntegerField(null=True, blank=True)
@@ -448,6 +451,12 @@ class Conversation(models.Model):
         ordering = ['-updated_at']
         unique_together = [('user', 'conversation_id')]
         constraints = [models.UniqueConstraint(fields=('project', 'knowledge_block_id'), name='unique_project_block_chat')]
+
+    def titles_before(self, title):
+        titles = self.previous_titles.splitlines()
+        if self.title and self.title != title and self.title not in titles:
+            titles.append(self.title)
+        return '\n'.join(titles)
 
     @property
     def learning_activity(self):

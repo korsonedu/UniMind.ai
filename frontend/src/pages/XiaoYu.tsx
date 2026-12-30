@@ -195,7 +195,7 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
   const draft = Object.entries(saved?.conversations ?? {}).filter(([id, row]) =>
     id !== chat.conversationId && row.draft?.trim() && !chat.sessions.some(item => item.conversationId === id)
   ).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
-  const recent = showTopics ? chat.sessions.filter(session => session.messages.length || session.messageCount).reverse() : [];
+  const recent = showTopics ? chat.sessions.filter(session => !session.isArchived && (session.messages.length || session.messageCount)).reverse() : [];
   const resumeCourse = showTopics && progress?.find(course => !course.is_finished && course.last_position > 0);
   const last = recent.findIndex(row => row.conversationId === saved?.lastConversationId);
   if (last > 0) recent.unshift(...recent.splice(last, 1));
@@ -628,6 +628,28 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     if (isMobile) closeSidebar();
   }, [buildId, selectView, projectId, isMobile, closeSidebar]);
   const mentions = useGraphMentions(blocks);
+  const [resourceParams, setResourceParams] = useSearchParams();
+  const [requestedArtifact, setRequestedArtifact] = useState<{ id: string; projectId: number }>();
+  useEffect(() => {
+    if (!inWorkbench || resourceParams.has('project') || Number(resourceParams.get('resourceProject')) !== projectId) return;
+    const sourceId = resourceParams.get('source');
+    const artifact = resourceParams.get('artifact');
+    const block = Number(resourceParams.get('block'));
+    if (sourceId) {
+      selectView(projectId, 'chat');
+      onSelect({ sourceId, chunkId: Number(resourceParams.get('chunk')) || undefined });
+    } else if (artifact) {
+      selectView(projectId, 'chat');
+      setRequestedArtifact({ id: artifact, projectId });
+      openSidebar('studio');
+    } else if (block) {
+      if (!buildId) return;
+      locateMention(block);
+    }
+    const next = new URLSearchParams(resourceParams);
+    for (const key of ['resourceProject', 'source', 'chunk', 'artifact', 'block']) next.delete(key);
+    setResourceParams(next, { replace: true });
+  }, [inWorkbench, resourceParams, projectId, onSelect, selectView, openSidebar, locateMention, buildId, setResourceParams]);
   const citationContext = {
     graph: !isMobile && buildId && tree?.status === 'COMPLETED' && !configuring && mentions ? { ...mentions, locate: locateMention } : undefined,
     readerAnchor: anchor, passages, onPassages: setPassages,
@@ -950,7 +972,9 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           </div>
         </>}
         <div className={reading ? 'hidden' : 'contents'}>
-        <WorkbenchStudioPane key={projectId} projectId={projectId} sources={query.data?.sources ?? []} selected={selected} motherTrees={motherTrees}
+        <WorkbenchStudioPane key={projectId} projectId={projectId}
+          requestedArtifact={requestedArtifact?.projectId === projectId ? requestedArtifact.id : undefined}
+          onArtifactOpened={() => setRequestedArtifact(undefined)} sources={query.data?.sources ?? []} selected={selected} motherTrees={motherTrees}
           toolboxOpenRequest={sidebar.toolboxOpenRequest} onChooseSources={isMobile ? () => {
             if (query.data?.sources.length) openSources();
             else setAddSourceOpen(true);

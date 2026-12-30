@@ -128,12 +128,20 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Conversation
-        fields = ('conversation_id', 'title', 'is_pinned', 'project_id')
+        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id')
         read_only_fields = ('conversation_id',)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
+
+    def update(self, instance, validated_data):
+        if 'title' in validated_data:
+            from .models import PendingConversationTitle
+            instance.previous_titles = instance.titles_before(validated_data['title'])
+            instance.auto_title = False
+            PendingConversationTitle.objects.filter(conversation=instance).delete()
+        return super().update(instance, validated_data)
 
     def validate_project_id(self, project):
         if (project.pk if project else None) != self.instance.project_id:

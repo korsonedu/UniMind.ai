@@ -33,14 +33,14 @@ def enqueue(task, *args, **kwargs):
 
 def schedule_note(note):
     settings = NoteAISettings.objects.filter(user_id=note.user_id, enabled=True).first()
-    if not settings or note.deleted_at:
+    if not settings or note.deleted_at or note.exclude_from_ai:
         NoteUnderstanding.objects.filter(note=note).update(status='invalid', result={})
         return
     with transaction.atomic():
         # All derived-state writers lock the note first, then settings, then result.
         note = Note.objects.select_for_update().get(pk=note.pk)
         settings = NoteAISettings.objects.select_for_update().get(pk=settings.pk)
-        if not settings.enabled or note.deleted_at:
+        if not settings.enabled or note.deleted_at or note.exclude_from_ai:
             return
         signature = content_signature(note)
         understanding, _ = NoteUnderstanding.objects.select_for_update().get_or_create(

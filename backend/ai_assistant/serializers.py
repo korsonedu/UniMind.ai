@@ -94,11 +94,12 @@ class AIChatMessageSerializer(serializers.ModelSerializer):
     conversation_title = serializers.SerializerMethodField()
     metadata = serializers.SerializerMethodField()
     conversation_project = serializers.IntegerField(source='_conversation_project', read_only=True, allow_null=True)
+    conversation_archived = serializers.BooleanField(source='_conversation_archived', read_only=True, default=False)
     conversation_pinned = serializers.BooleanField(source='_conversation_pinned', read_only=True, default=False)
 
     class Meta:
         model = AIChatMessage
-        fields = ('id', 'role', 'content', 'timestamp', 'bot', 'metadata', 'feedback', 'conversation_id', 'conversation_title', 'conversation_project', 'conversation_pinned')
+        fields = ('id', 'role', 'content', 'timestamp', 'bot', 'metadata', 'feedback', 'conversation_id', 'conversation_title', 'conversation_project', 'conversation_pinned', 'conversation_archived')
 
     def get_conversation_title(self, obj):
         title = getattr(obj, '_conversation_title', None)

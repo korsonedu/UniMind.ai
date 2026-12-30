@@ -6,7 +6,7 @@ export type AutoCaptureKind = 'pitfall_rule' | 'aha_analogy' | 'video_rescue' | 
 export interface Notebook { id: number; name: string; parent: number | null; position: number }
 export interface Note {
   id: number; title: string; content: string; notebook: number | null; tags: string[];
-  is_favorite: boolean; version: number; deleted_at: string | null; updated_at: string;
+  exclude_from_ai?: boolean; is_favorite: boolean; version: number; deleted_at: string | null; updated_at: string;
   backlinks: { id: number; title: string }[];
   capture_kind?: AutoCaptureKind | '';
   capture_project_id?: number | null;
@@ -25,10 +25,19 @@ export const noteDraft = (note: Note): NoteDraft => ({ title: note.title, conten
 export const notesApi = {
   aiSettings: () => api.get<NoteAISetting>('/notes/ai-settings/').then(r => r.data),
   updateAISettings: (enabled: boolean) => api.patch<NoteAISetting>('/notes/ai-settings/', { enabled }, writeConfig).then(r => r.data),
-  lookup: (params: { q?: string; ids?: string } = {}, signal?: AbortSignal) => api.get<NoteSummary[]>('/notes/lookup/', { params, signal }).then(r => r.data),
+  lookup: (params: { q?: string; ids?: string; for_ai?: 1 } = {}, signal?: AbortSignal) => api.get<NoteSummary[]>('/notes/lookup/', { params, signal }).then(r => r.data),
   list: (params: Record<string, string> = {}, signal?: AbortSignal) => api.get<Note[]>('/notes/items/', { params, signal }).then(r => r.data),
   get: (id: number, signal?: AbortSignal) => api.get<Note>(`/notes/items/${id}/`, { signal }).then(r => r.data),
   create: (notebook: number | null, draft: Partial<NoteDraft> = {}) => api.post<Note>('/notes/items/', { title: t('未命名笔记'), notebook, ...draft }, writeConfig).then(r => r.data),
+  history: (id: number) => api.get<Pick<Note, 'version' | 'title' | 'updated_at'>[]>('/notes/items/' + id + '/history/').then(r => r.data),
+  revision: (id: number, version: number, signal: AbortSignal) =>
+    api.get<{ title: string; content: string; changes: string[]; current: number }>('/notes/items/' + id + '/history/', { params: { version }, signal }).then(r => r.data),
+  revise: (id: number, instruction: string, version: number) =>
+    api.post<Note>('/notes/items/' + id + '/', { instruction, version }, { ...writeConfig, timeout: 120000 }).then(r => r.data),
+  excludeFromAI: (id: number, exclude_from_ai: boolean, version: number) =>
+    api.patch<Note>('/notes/items/' + id + '/', { exclude_from_ai, version }, writeConfig).then(r => r.data),
+  restoreText: (id: number, title: string, content: string, version: number) =>
+    api.patch<Note>('/notes/items/' + id + '/', { title, content, version }, writeConfig).then(r => r.data),
   saveCourseReply: (messageId: number) => api.post<Note>(`/notes/course-replies/${messageId}/`, {}, writeConfig).then(r => r.data),
   save: (note: Note) => api.patch<Note>(`/notes/items/${note.id}/`, { ...noteDraft(note), version: note.version }, writeConfig).then(r => r.data),
   remove: (id: number, permanent = false) => api.delete(`/notes/items/${id}/`, { ...writeConfig, params: permanent ? { permanent: '1' } : {} }),
