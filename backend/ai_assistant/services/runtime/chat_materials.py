@@ -107,11 +107,16 @@ def resolve(user, bot_id, materials):
         if not row:
             raise ValidationError('原消息已不存在。')
         if row.role == 'assistant':
-            from .ulr_history import require_receipt_sources
-            require_receipt_sources(user, {'done': True, 'engine': 'ulr' if row.metadata.get('engine') == 'ulr' else 'dsh', 'message_id': row.pk})
+            from .ulr_history import require_origin
+            require_origin(user, bot_id, row.pk)
         excerpt = origin.get('excerpt') or ''
         at = max(0, row.content.find(excerpt) - 800) if excerpt else 0
         result['origin'] = {**origin, 'role': row.role, 'content': row.content[at:at + 4000]}
+        if row.role == 'assistant' and origin['action'] in ('explain', 'regenerate'):
+            prompt = AIChatMessage.objects.filter(user=user, bot_id=bot_id, conversation_id=row.conversation_id,
+                                                   pk__lt=row.pk, role='user').order_by('-pk').first()
+            if prompt:
+                result['origin']['question'] = prompt.content[:4000]
     for ref in materials.get('references', []):
         found = next(lookup(user, ref['kind'], pk=ref['id']), None)
         if not found or found['version'] != ref['version']:

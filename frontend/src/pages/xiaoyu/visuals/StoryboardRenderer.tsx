@@ -24,7 +24,8 @@ export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ p
   const [review, setReview] = useState<number>();
 
   if (!frames.length) return null;
-  const current = frames.reduce((step, frame, i) => boardText?.includes(frame.heading) ? i : step, 0);
+  const current = frames.reduce((step, frame, i) => boardText && (boardText.includes(frame.heading)
+    || boardText.includes(frame.board) || (frame.formula && boardText.includes(frame.formula))) ? i : step, 0);
   const safeIndex = Math.min(review ?? current, frames.length - 1);
   const selectFrame = (index: number) => setReview(index === current ? undefined : index);
   const visibleFrames = viewAll ? frames : [frames[safeIndex]];

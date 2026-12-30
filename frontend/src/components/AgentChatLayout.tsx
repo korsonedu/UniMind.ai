@@ -1,7 +1,7 @@
 import { toast } from 'sonner';
 import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChatBranch, ChatConcept, ExcerptActions, type Excerpt } from './ChatBranch';
+import { ChatBranch, ChatConcept, ExcerptActions, highlightExcerpt, locateExcerpt, type Excerpt } from './ChatBranch';
 import { useChatMaterials, type Origin } from './ChatMaterials';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
@@ -323,7 +323,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const editKey = draftKey && draftKey + ':edit';
   const [edit, updateEdit] = useState<Origin>();
   const setEdit = (value?: Origin) => { updateEdit(value); saveTabDraft(editKey, value); };
-  const [jump, setJump] = useState<{ id: number; conversation: string }>();
+  const [jump, setJump] = useState<{ id: number; conversation: string; quote?: string }>();
   useLayoutEffect(() => {
     chat.readingBranch.current = !!branch;
     return () => { chat.readingBranch.current = false; };
@@ -345,6 +345,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const target = scrollRef.current?.querySelector<HTMLElement>('[data-message-key="' + jump.id + '"]');
     if (!target) return;
     setJump(undefined);
+    if (jump.quote && locateExcerpt(target, jump.quote)) return;
     target.scrollIntoView({ block: 'center' });
     if (!prefersReducedMotion()) target.animate([{ backgroundColor: 'var(--um-color-selected)' }, { backgroundColor: 'transparent' }], 1500);
   }, [jump, messages, conversationId, scrollRef]);
@@ -355,11 +356,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     const range = branch.excerpt.range;
     requestAnimationFrame(() => {
       if (pane) pane.scrollTop = branch.scroll;
-      if (range.startContainer.isConnected && CSS.highlights) {
-        const highlight = new Highlight(range);
-        CSS.highlights.set('um-return', highlight);
-        window.setTimeout(() => { if (CSS.highlights.get('um-return') === highlight) CSS.highlights.delete('um-return'); }, 2500);
-      }
+      highlightExcerpt(range);
     });
     void chat.handleRefreshSessions();
   };
@@ -1170,10 +1167,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               nativeInputRef.current?.focus({ preventScroll: true });
             },
             selection,
-            locate: (id, conversation = conversationId) => {
+            locate: (id, conversation = conversationId, quote) => {
               const session = sessions.find(row => row.conversationId === conversation);
               if (conversation !== conversationId && session) wrappedLoadSession(session);
-              setJump({ id, conversation });
+              setJump({ id, conversation, quote });
             },
             revise: !canSend ? undefined : (message, action, text) => {
               const origin = { message, action };
@@ -1184,6 +1181,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                 if (!mobileLayout) nativeInputRef.current?.focus();
                 return;
               }
+              if (loading) chat.stopReply(true);
               followNextReply();
               void doSend(action === 'explain' ? t('请换一种讲法，重新解释这段内容。') : t('请根据原问题重新生成回答。'),
                 false, { preserveDraft: true, extras: { chat_materials: { origin }, note_ids: undefined } });

@@ -40,6 +40,7 @@ function parseThinkingStage(value: unknown): ThinkingStage | null {
 }
 
 export type TeachingMarker = {
+  source?: { sourceId: string; chunkId: number; updated: string; locator: string };
   unit: string; revision: number; block: number; title: string; module: string; transfer_title?: string;
 };
 
@@ -415,6 +416,29 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     return next;
   }, [syncSession]);
 
+  const presentLesson = useCallback(async (id: string, message: Message, active: () => boolean) => {
+    const parts = message.content.split(/\n\n+(?!\s*\|)/);
+    const show = (content: string, presenting: boolean) => updateConversationMessages(id, rows =>
+      upsertChatMessage(rows, { ...message, _id: message._id!, content, presenting }));
+    for (let index = 1; index < parts.length && !prefersReducedMotion(); index++) {
+      if (!active()) return;
+      if (conversationIdRef.current !== id) break;
+      const content = parts.slice(0, index).join('\n\n');
+      if ((content.match(/\$\$|\x60\x60\x60/g)?.length ?? 0) % 2) continue;
+      show(content, true);
+      let remaining = Math.min(5000, 900 + parts[index - 1].length * 38);
+      while (remaining > 0 && active() && conversationIdRef.current === id) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const pane = scrollRef.current;
+        if (!readingBranch.current && followScrollRef.current && !document.hidden &&
+            !pane?.querySelector('[data-board-review]') && (window.getSelection()?.isCollapsed !== false || !pane?.contains(window.getSelection()!.anchorNode))) {
+          remaining -= 150;
+        }
+      }
+    }
+    if (active()) show(message.content, false);
+  }, [updateConversationMessages]);
+
   // Another device may still be running the last turn. Read its receipt without submitting it again.
   const last = messages[messages.length - 1];
   const [receiptRevision, checkReceipts] = useState(0);
@@ -554,7 +578,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── Session management ──
 
-  const handleLoadSession = useCallback(async (session: ConversationSession, initial = false, preferRemote = false) => {
+  const handleLoadSession = useCallback(async (session: ConversationSession, initial = false, preferRemote = false, openedAfter?: number) => {
     const version = ++selectionVersionRef.current;
     if (session.conversationId && session.messageCount && !session.messages.length && !messageBuffersRef.current.get(session.conversationId)?.length) {
       const epoch = recoveryEpochRef.current;
@@ -582,7 +606,16 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     setActiveSessionId(session.id);
     setProjectId(session.projectId ?? null);
     setSessionOpen(false);
-  }, [setConversationId, setProjectId, bot?.id, userId, options.courseId]);
+    const opened = next.at(-1);
+    if (openedAfter !== undefined && opened?.metadata?.ulp && opened.metadata.ulp.revision > openedAfter &&
+        !generatingRef.current.has(id) && opened.content.includes('\n\n')) {
+      const run = crypto.randomUUID();
+      const active = () => generatingRef.current.get(id) === run;
+      markGenerating(id, run);
+      opened._id = run + '_open';
+      void presentLesson(id, opened, active).finally(() => { if (active()) markGenerating(id, null); });
+    }
+  }, [setConversationId, setProjectId, bot?.id, userId, options.courseId, markGenerating, presentLesson]);
 
   const handleRefreshSessions = useCallback(async () => {
     if (!bot) return;
@@ -1274,24 +1307,12 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             const finalContent = payload.full_content || '';
             const board = payload.metadata?.dsh_cards?.some((card: VisualData) => card.type === 'storyboard');
             if ((payload.metadata?.ulp || board) && finalContent && !streamingId && isVisible() && !prefersReducedMotion()) {
-              const parts = finalContent.split(/\n\n+(?!\s*\|)/);
               streamingId = nextId();
-              for (let index = 1; index < parts.length; index++) {
-                const content = parts.slice(0, index).join('\n\n');
-                if ((content.match(/\$\$|\x60\x60\x60/g)?.length ?? 0) % 2) continue;
-                const id = streamingId;
-                updateConversationMessages(requestConversationId, rows => upsertChatMessage(rows, {
-                  _id: id, role: 'assistant', content, visible: true, streaming: false, id: payload.message_id,
-                  metadata: payload.metadata, presenting: true, conversation_id: requestConversationId,
-                }));
-                await new Promise(resolve => setTimeout(resolve, Math.min(4500, 850 + parts[index - 1].length * 35)));
-                while (isRequestActive() && isVisible() && (readingBranch.current || !followScrollRef.current ||
-                  document.hidden || scrollRef.current?.querySelector('[data-board-review]'))) {
-                  await new Promise(resolve => setTimeout(resolve, 250));
-                }
-                if (!isRequestActive()) return;
-                if (!isVisible()) break;
-              }
+              await presentLesson(requestConversationId, {
+                _id: streamingId, role: 'assistant', content: finalContent, visible: true, streaming: false,
+                id: payload.message_id, metadata: payload.metadata, conversation_id: requestConversationId,
+              }, isRequestActive);
+              if (!isRequestActive()) return;
             }
             if (finalContent && streamingId) {
               const id = streamingId;
@@ -1376,7 +1397,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         syncSession(requestConversationId, messageBuffersRef.current.get(requestConversationId) ?? []);
       }
     }
-  }, [bot, userId, markGenerating, setConversationThinkingStage, options.enableProjects, options.courseId, syncSession, updateConversationMessages, setInput]);
+  }, [bot, userId, markGenerating, presentLesson, setConversationThinkingStage, options.enableProjects, options.courseId, syncSession, updateConversationMessages, setInput]);
 
   // ── Handlers ──
 

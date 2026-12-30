@@ -149,17 +149,18 @@ def teaching_source_scope(project, build, blocks):
     from django.db.models import F
     from django.db.models.functions import StrIndex
 
-    refs, sources = {}, {}
-    for pk, quote, title, label, source_id, updated in build.source_alignments.filter(
+    refs, sources, anchors = {}, {}, {}
+    for pk, quote, title, label, source_id, updated, chunk_id in build.source_alignments.filter(
             block_id__in=blocks, is_verified=True, source_chunk__in=readable_chunks(project),
             project_source_id=F('source_chunk__source_id')).exclude(excerpt_quote='').alias(
                 position=StrIndex('source_chunk__content', 'excerpt_quote')).filter(position__gt=0).values_list(
                 'block_id', 'excerpt_quote', 'project_source__title', 'locator',
-                'project_source_id', 'project_source__updated_at'):
+                'project_source_id', 'project_source__updated_at', 'source_chunk_id'):
         if pk not in sources:
             sources[pk] = {'title': title, 'locator': label, 'quote': quote[:700]}
+            anchors[pk] = {'sourceId': str(source_id), 'chunkId': chunk_id, 'locator': label, 'updated': updated.isoformat()}
             refs[str(pk)] = [str(source_id), updated.isoformat(), sha256(quote.encode()).hexdigest()]
-    return sources, {'source_refs': refs, 'legacy_sources': bool(refs) or build.source_alignments.exists()}
+    return sources, {'source_anchors': anchors, 'source_refs': refs, 'legacy_sources': bool(refs) or build.source_alignments.exists()}
 
 
 def teaching_events(project, unit):

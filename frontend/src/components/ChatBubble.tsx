@@ -1,3 +1,4 @@
+import type { TeachingMarker } from '@/hooks/useAgentConversation';
 import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
@@ -145,6 +146,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   const workbenchContext = useContext(WorkbenchCitationContext);
   const workbench = isUser || isThinking ? null : workbenchContext;
+  const lesson = !isUser ? msg.metadata?.ulp as TeachingMarker | undefined : undefined;
+  const source = lesson?.source;
+  const textbook = source && workbench?.projectSources?.find(row => row.id === source.sourceId &&
+    row.status === 'ready' && row.is_selected && Date.parse(row.updated_at) === Date.parse(source.updated));
   const citations = Array.isArray(msg.metadata?.workbench_citations) ? msg.metadata.workbench_citations as WorkbenchCitation[] : noCitations;
   const assets = Array.isArray(msg.metadata?.asset_citations) ? msg.metadata.asset_citations as AssetCitation[] : noAssetCitations;
   const citedMarkdown = useMemo(() => !isUser && !isThinking && !streaming
@@ -213,7 +218,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
       <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
         <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
           {origin && locate && <button className="mb-1 text-xs text-muted-foreground hover:underline"
-            onClick={() => locate(origin.message, msg.metadata?.origin_conversation as string | undefined)}>
+            onClick={() => locate(origin.message, msg.metadata?.origin_conversation as string | undefined, origin.excerpt)}>
             {t(origin.action === 'edit' ? '查看原问题' : origin.action === 'branch' ? '返回原句' : '查看原讲解')}
           </button>}
           <TouchMessageMenu text={touch && showCopy ? copyText : undefined} messageId={msg.id}
@@ -281,6 +286,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {isUser && <SentMaterials metadata={msg.metadata} />}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
+          {source && workbench && (textbook ? <button className="my-1 max-w-full truncate text-xs text-primary hover:underline"
+            onClick={() => workbench.onSelect({ sourceId: source.sourceId, chunkId: source.chunkId, blockId: lesson.block })}>
+            {t('查看原文')} · {textbook.title} {source.locator}</button>
+            : workbench.projectSources && <small className="text-muted-foreground">{t('原资料已变化或不可用')}</small>)}
           {workbench && citations.length > 0 && (
             <div className="um-wb-citations w-full">
               <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-border/70 bg-secondary/45 px-2.5 py-1 transition-colors hover:border-border">

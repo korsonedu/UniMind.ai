@@ -8,7 +8,7 @@ export const AgentReplyContext = createContext<{
   boardText?: string;
   presenting?: boolean;
   revise?: (message: number, action: 'edit' | 'explain' | 'regenerate', text: string) => void;
-  locate?: (id: number, conversation?: string) => void;
+  locate?: (id: number, conversation?: string, quote?: string) => void;
   mobileLearning?: LearningWorkspace;
   onReply?: (value: string) => void;
   quoteMessage?: (quote: string) => void;

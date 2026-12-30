@@ -1344,5 +1344,11 @@
   to { background: transparent; box-shadow: none; }
 }
 
+.um-ulp-reply .katex-display {
+  background: var(--um-color-surface-muted, color-mix(in srgb, currentColor 4%, transparent));
+  border-inline-start: 2px solid var(--um-color-text-muted);
+  padding: 0.65rem 1rem;
+  overflow-x: auto;
+}
 ::highlight(um-return) { background-color: color-mix(in srgb, var(--um-color-accent) 18%, transparent); }
 .um-agent-compact-composer textarea { overflow-y: auto; }

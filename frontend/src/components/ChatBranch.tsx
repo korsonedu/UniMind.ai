@@ -10,6 +10,28 @@ import api from '@/lib/api';
 
 export type Excerpt = { message: number; text: string; range: Range; top: number; left: number };
 
+export function highlightExcerpt(range: Range) {
+  if (!range.startContainer.isConnected || !CSS.highlights) return;
+  const highlight = new Highlight(range);
+  CSS.highlights.set('um-return', highlight);
+  window.setTimeout(() => { if (CSS.highlights.get('um-return') === highlight) CSS.highlights.delete('um-return'); }, 2500);
+}
+
+export function locateExcerpt(target: HTMLElement, quote: string) {
+  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const at = node.textContent?.indexOf(quote) ?? -1;
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(node, at);
+    range.setEnd(node, at + quote.length);
+    node.parentElement?.scrollIntoView({ block: 'center' });
+    highlightExcerpt(range);
+    return true;
+  }
+  return false;
+}
+
 export function ChatConcept({ term }: { term: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [meaning, setMeaning] = useState('');

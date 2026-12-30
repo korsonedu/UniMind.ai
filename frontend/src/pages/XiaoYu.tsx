@@ -690,7 +690,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       const enter = () => {
         if (!isCurrent()) return;
         chat.setSessions(prev => [...prev.filter(s => s.conversationId !== session.conversationId), session]);
-        chat.handleLoadSession(session, false, true);
+        chat.handleLoadSession(session, false, true, page.revision ?? 0);
         const key = `ulp-draft:${userId}:${projectId}:${page.unit}:${page.revision}`;
         const draft = sessionStorage.getItem(key);
         if (draft && latestTeaching(session.messages)?.metadata?.ulp?.revision === page.revision) {
