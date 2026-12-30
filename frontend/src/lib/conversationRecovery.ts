@@ -43,19 +43,37 @@ export function saveRecovery(scope: string | null, id: string, patch: SavedConve
     localStorage.setItem(scope, JSON.stringify(saved));
   } catch { /* Best effort when the device has no storage capacity. */ }
 }
+// File previews and temporary references belong only to the current browser tab.
+export function tabDraft<T>(key: string, fallback: T): T {
+  try {
+    const value = key && sessionStorage.getItem(key);
+    if (value) return JSON.parse(value);
+  } catch { /* Storage may be unavailable. */ }
+  return fallback;
+}
+export function saveTabDraft(key: string, value?: unknown) {
+  if (!key) return;
+  try {
+    sessionStorage.removeItem(key);
+    if (value) sessionStorage.setItem(key, JSON.stringify(value));
+  } catch { /* Keep the in-memory draft when the tab quota is full. */ }
+}
 export function deleteRecovery(scope: string | null, id: string) {
   if (!scope) return;
   try {
     const saved = readRecovery(scope);
     delete saved.conversations[id];
+    for (const suffix of ['', ':notes', ':edit']) saveTabDraft(scope + ':' + id + suffix);
     if (saved.lastConversationId === id) delete saved.lastConversationId;
     localStorage.setItem(scope, JSON.stringify(saved));
   } catch { /* Best effort. */ }
 }
 export function clearConversationRecovery(userId: number) {
   try {
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(`${prefix}${userId}:`)) localStorage.removeItem(key);
+    for (const storage of [localStorage, sessionStorage]) {
+      for (const key of Object.keys(storage)) {
+        if (key.startsWith(prefix + userId + ':')) storage.removeItem(key);
+      }
     }
   } catch { /* Best effort. */ }
 }

@@ -43,7 +43,8 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     from ai_assistant.services.runtime.ulr_history import chat_history, fit_history, scoped_history
     current = task_message(user, claims, message)
     notes, sources = prepare_note_context(user, current.bot, current.conversation_id, message,
-                                          selection=current.metadata.get('note_selection', ''))
+                                          selection=current.metadata.get('note_selection', ''),
+                                          temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
     course = current.metadata.get('course_context')
     course_text = course_context_text(SimpleNamespace(user=user, query_params={}), course) if course else ''
     note_versions = [(source['note_id'], source['version']) for source in sources]

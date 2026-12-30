@@ -162,7 +162,8 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     if grounding is not None and (source_ids is not None or grounding.sources):
                         workbench = grounding
                 notes, sources = prepare_note_context(user, bot, conversation_id, message,
-                    request.data.get('note_ids'), request.data.get('note_selection', ''))
+                    request.data.get('note_ids'), request.data.get('note_selection', ''),
+                    temporary_ids=selected.get('temporary_note_ids', ()))
                 metadata = {**note_message_metadata(notes, sources, request.data.get('note_selection', '')),
                             **learning_activity_metadata(request, conversation_id), **interaction,
                             'ui_language': request_language(request),
@@ -321,13 +322,16 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if selected:
                     if resolve(user, bot.pk, selected) != resolved:
                         raise ValidationError('引用发生变化，请重试。')
+                    if selected.get('origin'):
+                        context_sources['origin_message'] = selected['origin']['message']
                     if selected.get('references'):
                         context_sources['selection'] = True
                         context_sources['chat_references'] = selected['references']
                 if ulr or handoff:
                     from ai_assistant.services.runtime.ulr_history import require_note_versions
                     require_note_versions(user, current.bot_id, current.conversation_id,
-                                          {tuple(ref) for ref in context_sources.get('notes', ())})
+                                          {tuple(ref) for ref in context_sources.get('notes', ())},
+                                          temporary_ids=selected.get('temporary_note_ids', ()))
                     transcripts = {tuple(source) for source in context_sources.get('transcripts', ())}
                     if course_context:
                         transcripts.add(transcript_source(course_context))

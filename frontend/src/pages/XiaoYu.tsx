@@ -162,7 +162,7 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
 }
 
 function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, enabled: boolean) {
-  const { chat } = useXiaoYuChat();
+  const { chat, openProject } = useXiaoYuChat();
   const [knowledgeView, setKnowledgeView] = useState<ProjectKnowledgeView>();
   const [scope, setScope] = useState(chat.projectId);
   if (scope !== chat.projectId) {
@@ -193,7 +193,7 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
   const user = useAuthStore(state => state.user?.id);
   const saved = showTopics && user && chat.bot ? readRecovery(recoveryScope(user, chat.bot.id)) : null;
   const draft = Object.entries(saved?.conversations ?? {}).filter(([id, row]) =>
-    id !== chat.conversationId && row.draft?.trim() && !row.projectId && !chat.sessions.some(item => item.conversationId === id)
+    id !== chat.conversationId && row.draft?.trim() && !chat.sessions.some(item => item.conversationId === id)
   ).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
   const recent = showTopics ? chat.sessions.filter(session => session.messages.length || session.messageCount).reverse() : [];
   const resumeCourse = showTopics && progress?.find(course => !course.is_finished && course.last_position > 0);
@@ -205,7 +205,10 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
     toolbarAction: !isMobile && workspace.hasPath ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
     landingShortcuts: topics.length || resumeCourse || draft ? loadSession => (
       <div className={isMobile ? 'um-mobile-topics scrollbar-none' : 'mt-4 flex justify-center text-sm text-muted-foreground'} role="group" aria-label={t('学习快捷入口')}>
-        {draft && <button type="button" className="mr-3" onClick={() => chat.setConversationId(draft[0])}>{t('恢复草稿')}</button>}
+        {draft && <button type="button" className="mr-3" onClick={() => {
+          if (draft[1].projectId) void openProject(draft[1].projectId, draft[0]);
+          else chat.setConversationId(draft[0]);
+        }}>{t('恢复草稿')}</button>}
         {resumeCourse && <Link to={learningUrl(`/course/${resumeCourse.course}?view=video`, chat.projectId)}>
           <PlayCircle size={16} />{t('继续观看')}
         </Link>}

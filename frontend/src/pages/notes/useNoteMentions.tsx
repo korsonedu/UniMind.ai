@@ -1,6 +1,7 @@
 import { t, useLocale } from '@/i18n';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
+import { tabDraft, saveTabDraft } from '@/lib/conversationRecovery';
 import { readIsMobile } from '@/lib/useIsMobile';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useChipExit } from '@/components/ui/use-chip-exit';
@@ -26,13 +27,13 @@ function createReferenceSession(key: string) {
   };
 }
 interface Options {
-  enabled: boolean; disabled: boolean; botId?: number; conversationId: string; input: string;
+  draftKey: string; enabled: boolean; disabled: boolean; botId?: number; conversationId: string; input: string;
   setInput: (value: string) => void; textareaRef: RefObject<HTMLTextAreaElement | null>;
   onMissingConversation: (id: string) => boolean;
 }
-export function useNoteMentions({ enabled, disabled, botId, conversationId, input, setInput, textareaRef, onMissingConversation }: Options) {
+export function useNoteMentions({ draftKey, enabled, disabled, botId, conversationId, input, setInput, textareaRef, onMissingConversation }: Options) {
   useLocale();
-  const key = enabled && botId ? `${botId}:${conversationId}` : '';
+  const key = enabled && botId && draftKey ? draftKey + ':notes' : '';
   const store = useMemo(() => createReferenceSession(key), [key]);
   const session = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const chips = useChipExit(session.notes, key);
@@ -58,7 +59,8 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     const pending = (async () => {
       try {
         const [ids, folders] = await Promise.all([notesApi.references(botId, conversationId, controller.signal), notesApi.notebooks()]);
-        const notes = ids.length ? await notesApi.lookup({ ids: ids.join(',') }, controller.signal) : [];
+        const selected = [...new Set([...ids, ...tabDraft<number[]>(key, [])])];
+        const notes = selected.length ? await notesApi.lookup({ ids: selected.join(',') }, controller.signal) : [];
         if (!controller.signal.aborted && current()) { store.update({ notes, pinned: ids, ready: true }); setBooks(folders); }
       } catch (error) {
         if (controller.signal.aborted || !current()) return;
@@ -106,11 +108,12 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     const match = value.slice(0, cursor).match(/(?:^|\s)@([^\s@]*)$/u);
     setQuery(match ? { from: cursor - match[1].length - 1, to: cursor, text: match[1] } : null);
   };
-  const persist = (notes: NoteSummary[]) => {
+  const persist = (notes: NoteSummary[], pins = store.getSnapshot().pinned) => {
     const session = store.getSnapshot();
     if (disabled || !botId || !session.ready || session.pending) return;
-    store.update({ notes, error: '' });
-    const pending = notesApi.saveReferences(botId, conversationId, notes.map(note => note.id)).then(() => {
+    const pinned = pins.filter(id => notes.some(note => note.id === id));
+    store.update({ notes, pinned, error: '' });
+    const pending = notesApi.saveReferences(botId, conversationId, pinned).then(() => {
       if (current()) store.update({ error: '' });
     }).catch(() => { if (current()) store.update({ error: t('笔记引用保存失败') }); }).finally(() => {
       if (current()) { store.update({ pending: undefined }); }
@@ -124,7 +127,7 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     setQuery(null);
     if (!session.notes.some(item => item.id === note.id)) {
       setAddedChip({ id: note.id, key });
-      persist([...session.notes, note]);
+      store.update({ notes: [...session.notes, note] });
     }
     requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(cursor, cursor); });
   };
@@ -155,9 +158,9 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
         data-motion-highlight={!leaving && addedChip?.key === key && addedChip.id === note.id || undefined}>
         <FileText size={14} /><Link to={`/notes/${note.id}`} title={notebookPath(note.notebook, books)}>{note.title || t('未命名笔记')}</Link>
         <button type="button" aria-label={t('持续引用')} aria-pressed={session.pinned.includes(note.id)} onClick={() =>
-          store.update({ pinned: session.pinned.includes(note.id) ? session.pinned.filter(id => id !== note.id) : [...session.pinned, note.id] })}>
+          persist(session.notes, session.pinned.includes(note.id) ? session.pinned.filter(id => id !== note.id) : [...session.pinned, note.id])}>
           <PushPin size={14} weight={session.pinned.includes(note.id) ? 'fill' : 'regular'} /></button>
-        <button type="button" aria-label={t('移除引用 {0}',  { 0: note.title })} disabled={leaving || disabled || !!session.pending} onClick={event => {
+        <button type="button" aria-label={t('移除引用 {0}', { 0: note.title })} disabled={leaving || disabled || !!session.pending} onClick={event => {
           chips.remove(note, event.currentTarget, () => persist(session.notes.filter(item => item.id !== note.id)));
           textareaRef.current?.focus();
         }}><X size={13} /></button>
@@ -167,15 +170,20 @@ export function useNoteMentions({ enabled, disabled, botId, conversationId, inpu
     {query && <div ref={menu} className="note-mention-menu" role="listbox" aria-busy={searchState === 'loading'} inert={mobile && searchState === 'loading' && matches.length > 0} aria-label={t('选择笔记')}>{searchState === 'error' || (searchState === 'loading' && !matches.length) ? <div role="status">{searchState === 'loading' ? t('搜索中…') : t('搜索失败，请重新输入')}</div> : !matches.length ? <div role="status">{t('没有匹配的笔记')}</div> : matches.map((note, index) => <button type="button" key={note.id} role="option" aria-selected={index === active} disabled={disabled || !session.ready || !!session.pending || session.notes.length >= 30 && !session.notes.some(item => item.id === note.id)} onMouseDown={event => event.preventDefault()} onClick={() => choose(note)} onMouseEnter={() => setActive(index)}><FileText size={18} /><span><strong>{note.title || t('未命名笔记')}</strong><small>{notebookPath(note.notebook, books)}</small></span></button>)}</div>}
   </div>;
   const temporary = session.notes.filter(note => !session.pinned.includes(note.id));
+  useEffect(() => {
+    if (!session.ready) return;
+    const ids = session.notes.filter(note => !session.pinned.includes(note.id)).map(note => note.id);
+    saveTabDraft(key, ids.length ? ids : undefined);
+  }, [session, key]);
   const clear = () => {
     if (temporary.length) store.update({ notes: store.getSnapshot().notes.filter(note => !temporary.some(item => item.id === note.id)) });
   };
   const restore = () => {
+    if (!current() && temporary.length) saveTabDraft(key, temporary.map(note => note.id));
     const notes = store.getSnapshot().notes;
     store.update({ notes: [...notes, ...temporary.filter(item => !notes.some(note => item.id === note.id))] });
   };
-  const delivered = () => {
-    if (temporary.length && current()) persist(store.getSnapshot().notes);
-  };
-  return { panel, beforeSend, onKeyDown, updateQuery, clear, restore, delivered, payload: () => ({ note_ids: store.getSnapshot().notes.map(note => note.id) }) };
+  return { panel, beforeSend, onKeyDown, updateQuery, clear, restore,
+    temporaryIds: temporary.map(note => note.id),
+    payload: () => store.getSnapshot().ready ? { note_ids: store.getSnapshot().pinned } : {} };
 }

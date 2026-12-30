@@ -2,14 +2,39 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ArrowLeft, ArrowUp, Stop } from '@phosphor-icons/react';
-import { useAgentConversation, type Bot } from '@/hooks/useAgentConversation';
+import { useAgentConversation, type Bot, type ConversationSession } from '@/hooks/useAgentConversation';
 import { t } from '@/i18n';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { MarkdownContent } from './MarkdownContent';
 import api from '@/lib/api';
 
 export type Excerpt = { message: number; text: string; range: Range; top: number; left: number };
 
-export function ExcerptActions({ pane, open }: { pane: HTMLDivElement | null; open: (excerpt: Excerpt, explain: boolean) => void }) {
+export function ChatConcept({ term }: { term: string }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [meaning, setMeaning] = useState('');
+  const [open, setOpen] = useState(false);
+  const read = () => {
+    const body = ref.current?.closest('.um-agent-message-list');
+    const lines = Array.from(body?.querySelectorAll('[data-native-message=assistant] .prose p') ?? [])
+      .flatMap(row => (row.textContent ?? '').split(/[。！？\n]/)).filter(line => line.includes(term));
+    setMeaning((lines.find(line => /是指|就是|称为|指的是|意味着|即为/.test(line)) || lines[0] || '').slice(0, 160));
+  };
+  const select = () => {
+    setOpen(false);
+    if (ref.current) window.getSelection()?.selectAllChildren(ref.current);
+  };
+  return <Popover open={open} onOpenChange={setOpen}>
+    <PopoverTrigger asChild><button ref={ref} className="font-semibold underline decoration-dotted decoration-muted-foreground underline-offset-4 select-text"
+      title={meaning} onMouseEnter={read} onFocus={read} onClick={read}>{term}</button></PopoverTrigger>
+    <PopoverContent onCloseAutoFocus={event => event.preventDefault()} className="text-sm leading-6">
+      {meaning && <p>{meaning}</p>}
+      <button className="mt-2 text-primary" onClick={select}>{t('划词追问')}</button>
+    </PopoverContent>
+  </Popover>;
+}
+
+export function ExcerptActions({ pane, open, save }: { save: (excerpt: Excerpt) => void; pane: HTMLDivElement | null; open: (excerpt: Excerpt, explain: boolean) => void }) {
   const [excerpt, setExcerpt] = useState<Excerpt>();
   useEffect(() => {
     if (!pane) return;
@@ -22,7 +47,7 @@ export function ExcerptActions({ pane, open }: { pane: HTMLDivElement | null; op
       const range = selection.getRangeAt(0).cloneRange();
       const rect = range.getBoundingClientRect();
       setExcerpt({ message, text: text.slice(0, 3000), range, top: rect.top > 62 ? rect.top - 50 : rect.bottom + 6,
-        left: Math.min(window.innerWidth - 152, Math.max(8, rect.left + rect.width / 2 - 72)) });
+        left: Math.min(window.innerWidth - 254, Math.max(8, rect.left + rect.width / 2 - 123)) });
     };
     document.addEventListener('selectionchange', update);
     pane.addEventListener('scroll', update);
@@ -36,18 +61,19 @@ export function ExcerptActions({ pane, open }: { pane: HTMLDivElement | null; op
     style={{ top: excerpt.top, left: excerpt.left }} onPointerDown={e => e.preventDefault()}>
     <button onClick={() => open(excerpt, true)}>{t('解释')}</button>
     <button onClick={() => open(excerpt, false)}>{t('追问')}</button>
+    <button onClick={() => { save(excerpt); window.getSelection()?.removeAllRanges(); }}>{t('添加到笔记')}</button>
   </div>, document.body);
 }
 
-export function ChatBranch({ excerpt, explain, bot, projectId, close, revisit, useReply }: {
+export function ChatBranch({ excerpt, explain, bot, projectId, close, sessions, revisit, useReply }: {
   excerpt: Excerpt; explain: boolean; bot: Bot; projectId: number | null; close: () => void;
-  revisit: (id: string) => void; useReply: (text: string) => void;
+  sessions: ConversationSession[]; revisit: (id: string, message: number) => void; useReply: (text: string) => void;
 }) {
   const branch = useAgentConversation({ recoverDrafts: false, getExtraPayload: () => ({
     project_id: projectId, chat_materials: { origin: { message: excerpt.message, action: 'branch', excerpt: excerpt.text } },
   }) });
   const started = useRef(false);
-  const [related, setRelated] = useState<string[]>([]);
+  const [related, setRelated] = useState<{ id: string; conversation_id: string; title: string }[]>([]);
   const [history, setHistory] = useState(false);
   const [failed, setFailed] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -64,7 +90,8 @@ export function ChatBranch({ excerpt, explain, bot, projectId, close, revisit, u
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-black/10" />
       <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background px-5 shadow-xl sm:max-w-[440px]"
-        style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'max(16px,env(safe-area-inset-bottom))' }}
+        style={{ maxHeight: '100dvh', paddingTop: 'var(--safe-area-inset-top, env(safe-area-inset-top))',
+          paddingBottom: 'max(16px, var(--safe-area-inset-bottom, env(safe-area-inset-bottom)))' }}
         onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>
         <Dialog.Title className="sr-only">{t('分支追问')}</Dialog.Title>
         <header className="flex items-center justify-between py-4 text-sm">
@@ -73,8 +100,9 @@ export function ChatBranch({ excerpt, explain, bot, projectId, close, revisit, u
             if (!history) {
               setFailed(false);
               try {
-                const { data } = await api.get<string[]>('/ai/history/', { params: { bot_id: bot.id, summary: 1, search: excerpt.text } });
-                setRelated(data.filter(id => id !== branch.conversationId));
+                const { data } = await api.get<typeof related>('/ai/chat/references/', { params: { kind: '对话', q: excerpt.text } });
+                setRelated(data.filter(hit => Number(hit.id) !== excerpt.message && hit.conversation_id !== branch.conversationId &&
+                  sessions.some(row => row.conversationId === hit.conversation_id)));
               } catch { setFailed(true); }
             }
             setHistory(!history);
@@ -82,7 +110,8 @@ export function ChatBranch({ excerpt, explain, bot, projectId, close, revisit, u
         </header>
         <blockquote className="max-h-[20dvh] overflow-auto border-l-2 px-3 text-sm leading-6 text-muted-foreground">{excerpt.text}</blockquote>
         {history && <div className="max-h-36 overflow-auto py-2 text-sm">{failed ? t('搜索失败，请重新输入') : !related.length ? t('暂无匹配内容') :
-          related.map((id, i) => <button key={id} className="block py-2" onClick={() => revisit(id)}>{t('相关讨论')} {i + 1}</button>)}</div>}
+          related.map(hit => <button key={hit.id} className="line-clamp-2 py-1 text-left"
+            onClick={() => revisit(hit.conversation_id, Number(hit.id))}>{hit.title}</button>)}</div>}
         <div className="min-h-0 flex-1 overflow-y-auto py-4">
           {branch.messages.filter(m => m.visible !== false && m.content).map((m, i) =>
             <div key={m._id || i} className={m.role === 'user' ? 'my-4 ml-auto w-fit rounded-2xl bg-muted px-4 py-2' : 'prose prose-sm dark:prose-invert'}>

@@ -1160,7 +1160,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                   **({'error': event['error']} if event.get('error') else {})})
 
     def require_current_context():
-        require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
+        require_note_versions(user, current.bot_id, current.conversation_id, history_notes,
+                              temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
         if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
                 or ((memory_items or 'memory' in turn_context or project_change)
                     and context_memory(user, chat_context)['version'] != memory['version'])
@@ -1178,7 +1179,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 raise AIExecutionCancelled(exc) from exc
 
     def require_turn_sources():
-        require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
+        require_note_versions(user, current.bot_id, current.conversation_id, history_notes,
+                              temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
         require_visible_course_sources(user, course_ids, project_id=project_id)
         require_current_transcript_sources(transcript_sources)
         require_visible_practice_sources(user, practice_sources, point_id=practice_point)

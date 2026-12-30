@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Camera, FileText, Image, At, Plus, X, PushPin } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { t } from '@/i18n';
+import { tabDraft, saveTabDraft } from '@/lib/conversationRecovery';
 import api from '@/lib/api';
 import { normalizeApiError } from '@/lib/apiError';
 
@@ -83,15 +84,22 @@ async function imageData(file: File) {
 
 export function useChatMaterials(id: string, mobile: boolean, mention: () => void) {
   const [byChat, setByChat] = useState<Record<string, Material[]>>({});
-  const items = byChat[id] ?? [];
-  const update = (fn: (items: Material[]) => Material[]) => setByChat(prev => ({ ...prev, [id]: fn(prev[id] ?? []) }));
+  const saved = useMemo(() => tabDraft<Material[]>(id, []), [id]);
+  const items = byChat[id] ?? saved;
+  useEffect(() => { saveTabDraft(id, items.length ? items : undefined); }, [id, items]);
+  const update = (fn: (items: Material[]) => Material[]) => setByChat(prev => ({ ...prev, [id]: fn(prev[id] ?? saved) }));
   const [open, setOpen] = useState(false);
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const files = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
   const pictures = useRef<HTMLInputElement>(null);
-  const add = (item: Material) => update(list => [...list, item]);
+  const add = (item: Material) => {
+    if (item.kind && items.some(row => row.kind === item.kind && row.id === item.id)) return;
+    const group = items.filter(row => item.kind ? row.kind : item.url ? row.url : !row.url && !row.kind);
+    if (group.length >= (item.kind ? 5 : 3)) return toast.error(t('本次引用数量已达上限'));
+    update(list => [...list, item]);
+  };
   const upload = async (file?: File) => {
     if (!file || busy) return;
     setBusy(true);

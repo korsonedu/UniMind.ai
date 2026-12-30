@@ -72,6 +72,7 @@ export interface Message {
   conversation_pinned?: boolean;
   metadata?: Record<string, unknown> & { card_reply?: CardReply; visual?: VisualData; all_visuals?: VisualData[]; ulp?: TeachingMarker };
   streaming?: boolean;
+  presenting?: boolean;
 }
 
 export interface ConversationSession {
@@ -478,7 +479,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     if (request) stoppedRequests.current.add(request.id);
     pendingSendsRef.current.delete(id);
     saveRecovery(scopeRef.current, id, { pending: undefined });
-    updateConversationMessages(id, rows => rows.map(row => row.streaming ? { ...row, streaming: false } : row));
+    updateConversationMessages(id, rows => rows.map(row => row.streaming || row.presenting
+      ? { ...row, streaming: false, presenting: false } : row));
     setConversationThinkingStage(id, null);
     setTaskList(null);
     markGenerating(id, null, !priority);
@@ -945,14 +947,13 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
 
   // ── SSE streaming ──
 
-  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onDraftFailed, onDelivered, extras, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply, practiceFollowup }: {
+  const doSend = useCallback(async (text: string, silent = false, { preserveDraft = false, onDraftSent, onDraftFailed, extras, onExternalDraftDelivered, learningActivity, workbenchSourceIds, cardReply, practiceFollowup }: {
     cardReply?: CardReply;
     practiceFollowup?: number;
     workbenchSourceIds?: string[];
     preserveDraft?: boolean;
     onDraftSent?: () => void;
     onDraftFailed?: () => void;
-    onDelivered?: () => void;
     extras?: Record<string, unknown>;
     // A study activity can own its own draft while sharing the conversation and composer.
     onExternalDraftDelivered?: () => void;
@@ -1041,7 +1042,12 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
         learning_activity: activity && blockActivity ? { ...activity, block_id: blockActivity.block_id } : activity ?? blockActivity,
       }),
     };
-    const key = JSON.stringify(body);
+    let key = JSON.stringify(body);
+    if (body.images || body.chat_materials) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
+      if (!isRequestActive()) return;
+      key = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
     const pending: PendingSend = existingPending?.key === key ? existingPending : { key, id: crypto.randomUUID(), text, resume: !!body.project_folder_id };
     pendingSendsRef.current.set(requestConversationId, pending);
     if (existingPending && existingPending === pending) {
@@ -1266,7 +1272,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
             saveRecovery(requestScope, requestConversationId, { pending: undefined });
             updateTaskList(previous => completeToolRun(previous, payload.run_id));
             const finalContent = payload.full_content || '';
-            if (payload.metadata?.ulp && finalContent && !streamingId && isVisible() && !prefersReducedMotion()) {
+            const board = payload.metadata?.dsh_cards?.some((card: VisualData) => card.type === 'storyboard');
+            if ((payload.metadata?.ulp || board) && finalContent && !streamingId && isVisible() && !prefersReducedMotion()) {
               const parts = finalContent.split(/\n\n+(?!\s*\|)/);
               streamingId = nextId();
               for (let index = 1; index < parts.length; index++) {
@@ -1275,10 +1282,11 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
                 const id = streamingId;
                 updateConversationMessages(requestConversationId, rows => upsertChatMessage(rows, {
                   _id: id, role: 'assistant', content, visible: true, streaming: false, id: payload.message_id,
-                  metadata: payload.metadata, conversation_id: requestConversationId,
+                  metadata: payload.metadata, presenting: true, conversation_id: requestConversationId,
                 }));
                 await new Promise(resolve => setTimeout(resolve, Math.min(4500, 850 + parts[index - 1].length * 35)));
-                while (isRequestActive() && isVisible() && (readingBranch.current || !followScrollRef.current || document.hidden)) {
+                while (isRequestActive() && isVisible() && (readingBranch.current || !followScrollRef.current ||
+                  document.hidden || scrollRef.current?.querySelector('[data-board-review]'))) {
                   await new Promise(resolve => setTimeout(resolve, 250));
                 }
                 if (!isRequestActive()) return;
@@ -1291,7 +1299,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
               stopSmoother(finalContent);
               updateConversationMessages(requestConversationId, previous => upsertChatMessage(previous, {
                 _id: id, id: payload.message_id, role: 'assistant',
-                content: finalContent, visible: true, streaming: false,
+                content: finalContent, visible: true, streaming: false, presenting: false,
                 conversation_title: sessionMetadataRef.current.get(requestConversationId)?.title ?? payload.conversation_title ?? undefined,
                 metadata: payload.metadata || undefined,
               }));
@@ -1360,7 +1368,6 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
           if (isVisible()) toast.error(streamError || t('回复流已中断。'));
           settle('error');
         } else {
-          onDelivered?.();
           onExternalDraftDelivered?.();
           updateConversationMessages(requestConversationId, previous => previous.map(message =>
             message.visible === false || message.streaming ? { ...message, visible: true, streaming: false } : message

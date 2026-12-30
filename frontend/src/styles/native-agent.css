@@ -1345,5 +1345,4 @@
 }
 
 ::highlight(um-return) { background-color: color-mix(in srgb, var(--um-color-accent) 18%, transparent); }
-.um-native-chat-bubble [data-native-message='assistant'] .prose strong { cursor: pointer; text-decoration: underline dotted var(--um-color-text-muted); text-underline-offset: 4px; }
 .um-agent-compact-composer textarea { overflow-y: auto; }

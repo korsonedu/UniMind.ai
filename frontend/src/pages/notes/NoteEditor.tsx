@@ -15,9 +15,9 @@ import { useIsMobile } from '@/lib/useIsMobile';
 
 interface Props {
   note: Note; notebooks: Notebook[]; onChange: (patch: Partial<NoteDraft>) => void;
-  onOpen: (id: number) => void; autoFocus?: boolean; compact?: boolean;
+  onOpen: (id: number) => void; onDiscussion?: (href: string) => void; autoFocus?: boolean; compact?: boolean;
 }
-export default function NoteEditor({ note, notebooks, onChange, onOpen, autoFocus = false, compact = false }: Props) {
+export default function NoteEditor({ note, notebooks, onChange, onOpen, onDiscussion, autoFocus = false, compact = false }: Props) {
   const locale = useLocale();
   const navigate = useNavigate();
   const isMobile = useIsMobile();
@@ -103,6 +103,12 @@ export default function NoteEditor({ note, notebooks, onChange, onOpen, autoFocu
       const follow = isMobile || event.metaKey || event.ctrlKey;
       const match = anchor?.getAttribute('href')?.match(/^\/notes\/(\d+)$/);
       if (match) { event.preventDefault(); if (follow) onOpen(Number(match[1])); }
+      const discussion = anchor?.getAttribute('href')?.match(/^\/xiaoyu\?(?:project=\d+&)?conversation=[a-f\d-]{36}&message=\d+$/i);
+      if (discussion) {
+        event.preventDefault();
+        if (onDiscussion) onDiscussion(discussion[0]);
+        else navigate(discussion[0]);
+      }
       const courseLink = anchor?.getAttribute('href')?.match(/^\/course\/[1-9]\d*\?t=\d+(?:\.\d+)?$/);
       if (courseLink && follow) { event.preventDefault(); navigate(courseLink[0]); }
     }}>

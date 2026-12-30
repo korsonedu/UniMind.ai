@@ -69,6 +69,7 @@ interface ChatBubbleProps {
   children?: React.ReactNode;
   native?: boolean;
   graphDrag?: boolean;
+  teachingRequest?: boolean;
   msg: ChatBubbleMessage;
   onFeedbackSaved?: (messageId: number, feedback: boolean | null) => void;
   isUser: boolean;
@@ -81,6 +82,18 @@ interface ChatBubbleProps {
   streaming?: boolean;
   generatedImages?: boolean;
   markdownComponents?: Components;
+}
+
+export async function saveChatExcerpt(conversationId: string, chatProject: number | null | undefined, message: number, text: string) {
+  const url = '/xiaoyu?' + (chatProject ? 'project=' + chatProject + '&' : '') + 'conversation=' + conversationId + '&message=' + message;
+  const content = '> ' + text.replaceAll('\n', '\n> ') + '\n\n[原对话](' + url + ')';
+  try {
+    let save: Promise<void> | undefined;
+    window.dispatchEvent(new CustomEvent('unimind:append-excerpt', { detail: { content, accept: (result: Promise<void>) => { save = result; } } }));
+    if (save) await save;
+    else await notesApi.create(null, { title: text.slice(0, 40), content });
+    toast.success(t('已添加到笔记'));
+  } catch { toast.error(t('笔记保存失败，请重试。')); }
 }
 
 const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
@@ -97,6 +110,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   generatedImages = false,
   native = false,
   graphDrag = false,
+  teachingRequest,
   markdownComponents,
 }) => {
   useLocale();
@@ -150,15 +164,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   const saveExcerpt = async () => {
     if (savingNote.current || !conversationId || !msg.id) return;
     savingNote.current = true;
-    const url = '/xiaoyu?' + (chatProject ? 'project=' + chatProject + '&' : '') + 'conversation=' + conversationId + '&message=' + msg.id;
-    const content = '> ' + msg.content.replaceAll('\n', '\n> ') + '\n\n[原对话](' + url + ')';
-    try {
-      let save: Promise<void> | undefined;
-      window.dispatchEvent(new CustomEvent('unimind:append-excerpt', { detail: { content, accept: (result: Promise<void>) => { save = result; } } }));
-      if (save) await save;
-      else await notesApi.create(null, { title: msg.content.slice(0, 40), content });
-      toast.success(t('已添加到笔记'));
-    } catch { toast.error(t('笔记保存失败，请重试。')); }
+    try { await saveChatExcerpt(conversationId, chatProject, msg.id, msg.content); }
     finally { savingNote.current = false; }
   };
   const selectable = touch && showCopy && msg.id && selection?.ids ? msg.id : undefined;
@@ -257,7 +263,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                     ) : <StreamingText content={streamText} />}
                     {imageStream?.pending && <DarkroomImagePending />}
                   </>
-                ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
+                ) : <MarkdownContent content={msg.content} components={isUser && markdownComponents?.strong ? { ...markdownComponents, strong: undefined } : markdownComponents} {...citedMarkdown} />}
               </div>
             )}
           </div>
@@ -392,7 +398,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                 <DropdownMenuTrigger asChild><button aria-label={t('更多操作')}><DotsThree size={20} /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onSelect={saveExcerpt}>{t('添加到笔记')}</DropdownMenuItem>
-                  {msg.metadata?.ulp || teaching || msg.content.length > 80 || /(?:因为|原理|推导|例如|步骤)/.test(msg.content)
+                  {!!msg.metadata?.ulp || teaching || teachingRequest
                     ? <DropdownMenuItem onSelect={() => revise(msg.id!, 'explain', msg.content)}>{t('换一种讲法')}</DropdownMenuItem>
                     : <DropdownMenuItem onSelect={() => revise(msg.id!, 'regenerate', msg.content)}>{t('重新生成')}</DropdownMenuItem>}
                 </DropdownMenuContent>

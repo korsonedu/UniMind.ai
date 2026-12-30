@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useAgentReply } from './agentReplyContext';
 import { MarkdownContent } from '@/components/MarkdownContent';
 
 export interface StoryboardFrame {
@@ -19,19 +20,24 @@ export interface StoryboardPayload {
 export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ payload }) => {
   const frames = Array.isArray(payload?.frames) ? payload.frames : [];
   const [viewAll, setViewAll] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const { boardText, presenting } = useAgentReply();
+  const [review, setReview] = useState<number>();
 
   if (!frames.length) return null;
-  const safeIndex = Math.min(activeIndex, frames.length - 1);
+  const current = frames.reduce((step, frame, i) => boardText?.includes(frame.heading) ? i : step, 0);
+  const safeIndex = Math.min(review ?? current, frames.length - 1);
+  const selectFrame = (index: number) => setReview(index === current ? undefined : index);
   const visibleFrames = viewAll ? frames : [frames[safeIndex]];
 
   return (
-    <div className="um-storyboard">
+    <div className="um-storyboard" data-board-review={presenting && (viewAll || safeIndex !== current) || undefined}>
       <div className="um-storyboard-header">
         <div className="um-visual-heading" style={{ marginBottom: 0 }}>
           {payload.title && <h3>{payload.title}</h3>}
           {payload.subtitle && <p>{payload.subtitle}</p>}
         </div>
+        {presenting && (viewAll || safeIndex !== current) && <button type="button" className="um-storyboard-mode-btn"
+          onClick={() => { setReview(undefined); setViewAll(false); }}>回到当前步骤</button>}
         <button
           type="button"
           className="um-storyboard-mode-btn"
@@ -50,7 +56,7 @@ export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ p
               role="tab"
               aria-selected={index === safeIndex}
               className={`um-storyboard-tab${index === safeIndex ? ' is-active' : ''}`}
-              onClick={() => setActiveIndex(index)}
+              onClick={() => selectFrame(index)}
             >
               <span>Step {frame.step ?? index + 1}</span>
               <span className="um-storyboard-tab-title">{frame.heading}</span>
@@ -92,7 +98,7 @@ export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ p
           <button
             type="button"
             disabled={safeIndex === 0}
-            onClick={() => setActiveIndex(prev => Math.max(0, prev - 1))}
+            onClick={() => selectFrame(safeIndex - 1)}
           >
             ← 上一步
           </button>
@@ -102,7 +108,7 @@ export const StoryboardRenderer: React.FC<{ payload: StoryboardPayload }> = ({ p
           <button
             type="button"
             disabled={safeIndex >= frames.length - 1}
-            onClick={() => setActiveIndex(prev => Math.min(frames.length - 1, prev + 1))}
+            onClick={() => selectFrame(safeIndex + 1)}
           >
             下一步 →
           </button>

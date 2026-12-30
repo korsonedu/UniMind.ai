@@ -5,6 +5,8 @@ import { createContext, useContext } from 'react';
 /** Context for reply-type action cards to trigger a chat message send */
 export type CardReply = { message_id: number; card: number; option: number };
 export const AgentReplyContext = createContext<{
+  boardText?: string;
+  presenting?: boolean;
   revise?: (message: number, action: 'edit' | 'explain' | 'regenerate', text: string) => void;
   locate?: (id: number, conversation?: string) => void;
   mobileLearning?: LearningWorkspace;

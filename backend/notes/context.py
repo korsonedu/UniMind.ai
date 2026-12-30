@@ -15,7 +15,7 @@ def conversation_uses_notes(user, conversation_id):
     ).exists()
 
 
-def prepare_note_context(user, bot, conversation_id, message, note_ids=None, selection=''):
+def prepare_note_context(user, bot, conversation_id, message, note_ids=None, selection='', *, temporary_ids=()):
     if not apps.is_installed('notes'):
         return '', []
     from ai_assistant.models import AIChatMessage, Conversation
@@ -52,6 +52,11 @@ def prepare_note_context(user, bot, conversation_id, message, note_ids=None, sel
             ])
     else:
         note_ids = list(references.order_by('id').values_list('note_id', flat=True))
+
+    if temporary_ids:
+        note_ids = list(dict.fromkeys([*note_ids, *temporary_ids]))
+        if len(note_ids) > 30 or Note.objects.filter(user=user, pk__in=note_ids, deleted_at__isnull=True).count() != len(note_ids):
+            raise ValidationError('参考笔记不存在或不可访问，请重新选择。')
 
     settings = NoteAISettings.objects.filter(user=user, enabled=True).first()
     if not settings and not note_ids and not selection:

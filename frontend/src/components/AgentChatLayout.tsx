@@ -1,13 +1,15 @@
 import { toast } from 'sonner';
 import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChatBranch, ExcerptActions, type Excerpt } from './ChatBranch';
+import { ChatBranch, ChatConcept, ExcerptActions, type Excerpt } from './ChatBranch';
 import { useChatMaterials, type Origin } from './ChatMaterials';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
+import { recoveryScope, saveTabDraft, tabDraft } from '@/lib/conversationRecovery';
+import { useAuthStore } from '@/store/useAuthStore';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -22,7 +24,7 @@ import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
-import ChatBubble from '@/components/ChatBubble';
+import ChatBubble, { saveChatExcerpt } from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
 import type { LearningWorkspace } from './LearningWorkspace';
@@ -316,7 +318,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const { input, setInput } = chat;
   const [params, setParams] = useSearchParams();
   const [branch, setBranch] = useState<{ excerpt: Excerpt; explain: boolean; scroll: number }>();
-  const [edit, setEdit] = useState<Origin>();
+  const userId = useAuthStore(state => state.user?.id);
+  const draftKey = userId && bot ? recoveryScope(userId, bot.id) + ':' + conversationId : '';
+  const editKey = draftKey && draftKey + ':edit';
+  const [edit, updateEdit] = useState<Origin>();
+  const setEdit = (value?: Origin) => { updateEdit(value); saveTabDraft(editKey, value); };
   const [jump, setJump] = useState<{ id: number; conversation: string }>();
   useLayoutEffect(() => {
     chat.readingBranch.current = !!branch;
@@ -331,9 +337,9 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     setParams(next, { replace: true });
   }, [params, setParams, conversationId, messages]);
   useLayoutEffect(() => {
-    setEdit(undefined);
+    updateEdit(tabDraft<Origin | undefined>(editKey, undefined));
     setBranch(undefined);
-  }, [conversationId]);
+  }, [editKey]);
   useLayoutEffect(() => {
     if (!jump || jump.conversation !== conversationId) return;
     const target = scrollRef.current?.querySelector<HTMLElement>('[data-message-key="' + jump.id + '"]');
@@ -414,11 +420,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [conversationId, messages]);
 
   const noteMentions = useNoteMentions({
-    enabled: enableNoteMentions, disabled: false, botId: bot?.id, conversationId,
+    draftKey, enabled: enableNoteMentions, disabled: false, botId: bot?.id, conversationId,
     input, setInput, textareaRef: nativeInputRef, onMissingConversation: recoverMissingConversation,
   });
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
-  const materials = useChatMaterials(conversationId, mobileLayout, () => {
+  const materials = useChatMaterials(draftKey, mobileLayout, () => {
     const value = input + (input && !/\s$/.test(input) ? ' @' : '@');
     setInput(value);
     noteMentions.updateQuery(value, value.length);
@@ -429,14 +435,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
     if (enableNoteMentions) {
-      components.strong = ({ children }) => <strong onClick={event => {
-        const element = event.currentTarget;
-        if (!element.closest('[data-native-message=assistant]') || !window.getSelection()?.isCollapsed) return;
-        window.getSelection()?.selectAllChildren(element);
-      }} onMouseEnter={event => {
-        const element = event.currentTarget;
-        element.title = element.closest('p,li')?.textContent?.split(/[。！？]/).find(sentence => sentence.includes(element.textContent || ''))?.slice(0, 140) || '';
-      }}>{children}</strong>;
+      components.strong = ({ children }) => typeof children === 'string' && children.length <= 18 && !/[。？！，：]/.test(children)
+        ? <ChatConcept term={children} /> : <strong>{children}</strong>;
     }
     if (mobileLayout) {
       components.table = input => {
@@ -662,15 +662,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const queue = <QueuedMessages queuedTexts={queuedTexts} />;
   const canSend = !!bot && (workbench?.canSend ?? true);
   const sendDraft = (enqueue = false) => {
-    if (!canSend || !input.trim() || materials.busy || (loading && !chat.messages.some(row => row.role === 'user'))) return;
+    if (!canSend || !input.trim() || materials.busy) return;
     if (loading && !enqueue) chat.stopReply(true);
     followNextReply();
     const context = sidebarChat && workbench?.graphContext;
+    const selectionVersion = chat.getSelectionVersion();
+    const attached = { ...materials.payload.chat_materials, ...(edit && { origin: edit }),
+      ...(noteMentions.temporaryIds.length && { temporary_note_ids: noteMentions.temporaryIds }) };
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
-      extras: { ...materials.payload, ...noteMentions.payload(),
-        ...(edit && { chat_materials: { ...materials.payload.chat_materials, origin: edit } }) },
-      onDraftFailed: () => { if (edit) setEdit(edit); materials.restore(); noteMentions.restore(); },
-      onDelivered: noteMentions.delivered,
+      extras: { ...materials.payload,
+        ...(Object.keys(attached).length > 0 && { chat_materials: attached }) },
+      onDraftFailed: () => {
+        if (edit) {
+          saveTabDraft(editKey, edit);
+          if (chat.getSelectionVersion() === selectionVersion) updateEdit(edit);
+        }
+        materials.restore();
+        noteMentions.restore();
+      },
       onDraftSent: () => {
         setEdit(undefined);
         materials.clear();
@@ -1006,7 +1015,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     // 实时图表来自独立工具步骤，历史图表随正文返回。只在本轮回答中合并，保留纯卡片消息。
     let cards: React.ReactNode[] = [];
     let lastMessageTime: Date | undefined;
+    let teachingRequest = false;
     for (const [i, msg] of visibleMessages.entries()) {
+      if (msg.role === 'user') teachingRequest = !!msg.metadata?.learning_activity ||
+        /为什么|为何|讲解|解释|讲法|开始讲|推导|没听懂|没明白|\b(why|explain|derive)\b/i.test(msg.content);
+
       const key = msg._id || i;
       if (msg.role === 'user' || msg.content || i >= liveStart || msg.toolStep?.status === 'failed') flushSteps();
       if (msg.role === 'user' && cards.length) {
@@ -1040,6 +1053,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           if (link && taskCards.get(link) !== card && !card.payload.note) return;
           const messageId = msg.id;
           const cardKey = `${key}-card-${index}-${link || ''}`;
+          if (card.type === 'storyboard') {
+            cards.push(<AgentReplyContext.Provider key={cardKey} value={{ boardText: msg.content, presenting: msg.presenting }}>
+              <DshToolCard messageId={msg.id} card={card} />
+            </AgentReplyContext.Provider>);
+            return;
+          }
           if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
             cards.push(<DshToolCard messageId={msg.id} key={cardKey} card={card} />);
             return;
@@ -1072,7 +1091,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         }
         lastMessageTime = sentAt;
       }
-      items.push(<ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
+      items.push(<ChatBubble teachingRequest={teachingRequest} generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
         isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents}>
         {!msg.streaming && cards.length > 0 && cards}
       </ChatBubble>);
@@ -1273,15 +1292,17 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
         {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions pane={scrollRef.current}
+          save={excerpt => void saveChatExcerpt(conversationId, projectId, excerpt.message, excerpt.range.toString())}
           open={(excerpt, explain) => {
             setBranch({ excerpt, explain, scroll: scrollRef.current?.scrollTop ?? 0 });
             window.getSelection()?.removeAllRanges();
           }} />}
         {branch && bot && <ChatBranch {...branch} bot={bot} projectId={projectId} close={closeBranch}
-          revisit={id => {
+          sessions={sessions} revisit={(id, message) => {
             const target = sessions.find(row => row.conversationId === id);
-            if (target && id !== conversationId) { setBranch(undefined); wrappedLoadSession(target); }
-            else closeBranch();
+            setBranch(undefined);
+            if (target && id !== conversationId) wrappedLoadSession(target);
+            setJump({ id: message, conversation: id });
           }}
           useReply={text => { setInput(value => '> ' + text.slice(0, 1000).replaceAll('\n', '\n> ') + '\n\n' + value); closeBranch(); }} />}
       </TooltipProvider>

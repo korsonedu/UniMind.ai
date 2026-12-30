@@ -259,7 +259,8 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       inert={((switching && !readingNote) || blocker.state !== 'unblocked')} aria-busy={switching || loading}>
       {(loading || readingNote) && <div className="um-notes-skeleton" role="status" aria-label={t('正在加载笔记')}><i /><i /><i /></div>}
       {!loading && <div hidden={readingNote} key={editorKey} className="um-notes-editor-reveal" data-motion-reveal="fade">
-        <NoteEditor compact autoFocus={visible && !fullScreen} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)} />
+        <NoteEditor compact autoFocus={visible && !fullScreen} note={displayed} notebooks={[]} onChange={edit} onOpen={id => void open(id)}
+          onDiscussion={href => void run(() => { if (fullScreen) onClose(); navigate(href); })} />
       </div>}
     </div>
     {pickerOpen && <section id="um-notes-picker" className="um-notes-picker" hidden={readingNote} aria-label={t('选择笔记')}>

@@ -4,12 +4,13 @@ from uuid import UUID
 
 from django.db.models import Q
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from ai_assistant.models import AIChatMessage, ProjectSource, ProjectStudioArtifact
 from courses.access import visible_courses_for
 from knowledge_builder.build_state import visible_builds
 from knowledge_builder.models import TreeAtomPoint
+from users.feature_access import has_learning_feature
 from .workbench_grounding import is_personal_space
 
 
@@ -26,12 +27,13 @@ class Reference(serializers.Serializer):
 
 
 class Origin(serializers.Serializer):
-    message = serializers.IntegerField(min_value=1)
+    message = serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1)
     action = serializers.ChoiceField(choices=['branch', 'edit', 'explain', 'regenerate'])
     excerpt = serializers.CharField(max_length=3000, required=False, allow_blank=True)
 
 
 class ChatMaterials(serializers.Serializer):
+    temporary_note_ids = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1), max_length=30, required=False)
     documents = Document(many=True, max_length=3, required=False)
     references = Reference(many=True, max_length=5, required=False)
     origin = Origin(required=False)
@@ -39,12 +41,16 @@ class ChatMaterials(serializers.Serializer):
 
 def lookup(user, kind, term='', pk=None):
     if kind in ('对话', '分支'):
-        rows = AIChatMessage.objects.filter(user=user, bot__is_xiaoyu=True, role='user').exclude(content='[Thinking...]')
+        rows = AIChatMessage.objects.filter(user=user, bot__is_xiaoyu=True).exclude(content='[Thinking...]')
         if kind == '分支':
-            rows = rows.filter(metadata__chat_materials__origin__action='branch')
+            branches = rows.filter(metadata__chat_materials__origin__action='branch').values('conversation_id')
+            rows = rows.filter(conversation_id__in=branches)
+        rows = rows.filter(role__in=['user', 'assistant'] if term or pk else ['user'])
         rows = rows.order_by('-pk')
         title = body = 'content'
     elif kind == '课程':
+        if not has_learning_feature(user, 'course.video'):
+            return
         rows = visible_courses_for(user)
         title, body = 'title', 'description'
     elif not is_personal_space(user):
@@ -62,12 +68,24 @@ def lookup(user, kind, term='', pk=None):
         raise ValidationError('请选择引用类型。')
     if pk:
         try:
-            rows = rows.filter(pk=UUID(pk) if kind in ('资料', '学习成果') else int(pk))
+            key = UUID(pk) if kind in ('资料', '学习成果') else int(pk)
+            if isinstance(key, int) and not 0 < key < 2 ** 63:
+                raise ValueError
+            rows = rows.filter(pk=key)
         except (ValueError, OverflowError) as exc:
             raise ValidationError('引用标识无效。') from exc
     if term:
         rows = rows.filter(Q(**{title + '__icontains': term}) | Q(**{body + '__icontains': term}))
     for row in rows[:10]:
+        extra = {}
+        if kind in ('对话', '分支'):
+            if row.role == 'assistant':
+                from .ulr_history import require_origin
+                try:
+                    require_origin(user, row.bot_id, row.pk)
+                except (PermissionDenied, ValidationError, NotFound):
+                    continue
+            extra['conversation_id'] = str(row.conversation_id)
         name, text = getattr(row, title)[:120], getattr(row, body) or ''
         if kind == '资料':
             text = '\n'.join(row.chunks.values_list('content', flat=True)[:5])
@@ -76,7 +94,7 @@ def lookup(user, kind, term='', pk=None):
             if available.count() != len(set(row.source_ids)) or available.filter(updated_at__gt=row.updated_at).exists():
                 continue
         text = text[:3000]
-        yield {'kind': kind, 'title': name, 'text': text, 'id': str(row.pk),
+        yield {**extra, 'kind': kind, 'title': name, 'text': text, 'id': str(row.pk),
                'version': sha256((name + '\n' + text).encode()).hexdigest()}
 
 
@@ -90,7 +108,7 @@ def resolve(user, bot_id, materials):
             raise ValidationError('原消息已不存在。')
         if row.role == 'assistant':
             from .ulr_history import require_receipt_sources
-            require_receipt_sources(user, {'done': True, 'engine': row.metadata.get('engine', 'dsh'), 'message_id': row.pk})
+            require_receipt_sources(user, {'done': True, 'engine': 'ulr' if row.metadata.get('engine') == 'ulr' else 'dsh', 'message_id': row.pk})
         excerpt = origin.get('excerpt') or ''
         at = max(0, row.content.find(excerpt) - 800) if excerpt else 0
         result['origin'] = {**origin, 'role': row.role, 'content': row.content[at:at + 4000]}
