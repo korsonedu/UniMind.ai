@@ -201,6 +201,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
   const scrollEndRef = useRef<() => HTMLElement | null>(undefined);
   const followScrollRef = useRef(true);
   const readingBranch = useRef(false);
+  const setReadingBranch = useCallback((active: boolean) => { readingBranch.current = active; }, []);
   const stoppedRequests = useRef(new Set<string>());
   const smoothTarget = useRef<number | undefined>(undefined);
   const resumeReading = useRef<Message['reading_position']>(undefined);
@@ -1547,7 +1548,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     conversationId,
     taskList,
     // Refs
-    scrollRef, readingBranch,
+    scrollRef, readingBranch, setReadingBranch,
     bindScrollPane,
     getLatestScrollTop,
     smoothTarget,

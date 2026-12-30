@@ -9,7 +9,7 @@ export function LessonRail({ children, message, presenting, saved }: {
   const { explainStep, chooseLessonStep } = useAgentReply();
   const [steps, setSteps] = useState<{ y: number; text: string; node: HTMLElement }[]>([]);
   const [review, setReview] = useState<number | undefined>(saved ?? undefined);
-  const visits = useRef(new Map<number, number>());
+  const [visits, setVisits] = useState<Record<number, number>>({});
   useLayoutEffect(() => {
     const rail = root.current!;
     const lesson = rail.firstElementChild!;
@@ -26,7 +26,7 @@ export function LessonRail({ children, message, presenting, saved }: {
   const last = steps.length - 1;
   const active = review != null && review < last ? review : last;
   const choose = (index: number) => {
-    if (index !== active && index < last) visits.current.set(index, (visits.current.get(index) ?? 0) + 1);
+    if (index !== active && index < last) setVisits(prev => ({ ...prev, [index]: (prev[index] ?? 0) + 1 }));
     setReview(index < last ? index : undefined);
     chooseLessonStep?.(message, index < last ? index : null);
     steps[index].node.scrollIntoView({ block: index === last ? 'nearest' : 'center' });
@@ -40,7 +40,7 @@ export function LessonRail({ children, message, presenting, saved }: {
     </nav>}
     {active < last && <div className="not-prose flex flex-wrap gap-3 py-1 text-xs text-primary">
       <button onClick={() => choose(last)}>{t('回到讲解进度')}</button>
-      {explainStep && (visits.current.get(active) ?? 0) >= 2 && <>
+      {explainStep && (visits[active] ?? 0) >= 2 && <>
         <button onClick={() => explainStep(message, steps[active].text, false)}>{t('换个例子')}</button>
         <button onClick={() => explainStep(message, steps[active].text, true)}>{t('补充前置知识')}</button>
       </>}

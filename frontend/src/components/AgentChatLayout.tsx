@@ -1,8 +1,9 @@
 import { toast } from 'sonner';
 import { flushSync } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChatBranch, ChatConcept, ExcerptActions, highlightExcerpt, locateExcerpt, type Excerpt } from './ChatBranch';
-import { useChatMaterials, type Origin } from './ChatMaterials';
+import { ChatBranch, ChatConcept, ExcerptActions, type Excerpt } from './ChatBranch';
+import { useChatMaterials } from '@/hooks/useChatMaterials';
+import type { Origin } from './ChatMaterials';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
@@ -24,7 +25,8 @@ import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
-import ChatBubble, { saveChatExcerpts } from '@/components/ChatBubble';
+import { highlightExcerpt, locateExcerpt, saveChatExcerpts } from '@/lib/chatExcerpts';
+import ChatBubble from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
 import type { LearningWorkspace } from './LearningWorkspace';
@@ -297,7 +299,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const {
     bot, messages, loading, waitingForReply, thinkingStage, queuedTexts, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, followNextReply, scrollToLatest, projectId, setProjectId,
+    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, setReadingBranch, followNextReply, scrollToLatest, projectId, setProjectId,
     setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -332,26 +334,31 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const setEdit = (value?: Origin) => { updateEdit(value); saveTabDraft(editKey, value); };
   const [jump, setJump] = useState<{ id: number; conversation: string; quote?: string }>();
   useLayoutEffect(() => {
-    chat.readingBranch.current = !!branch;
-    return () => { chat.readingBranch.current = false; };
-  }, [branch, chat.readingBranch]);
+    setReadingBranch(!!branch);
+    return () => setReadingBranch(false);
+  }, [branch, setReadingBranch]);
   useEffect(() => {
     const id = Number(params.get('message'));
     if (!id || params.has('conversation') || params.has('project') || !messages.some(row => row.id === id)) return;
-    setJump({ id, conversation: conversationId });
-    const next = new URLSearchParams(params);
-    next.delete('message');
-    setParams(next, { replace: true });
+    const frame = requestAnimationFrame(() => {
+      setJump({ id, conversation: conversationId });
+      const next = new URLSearchParams(params);
+      next.delete('message');
+      setParams(next, { replace: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [params, setParams, conversationId, messages]);
-  useLayoutEffect(() => {
+  const [loadedEditKey, setLoadedEditKey] = useState('');
+  if (loadedEditKey !== editKey) {
+    setLoadedEditKey(editKey);
     updateEdit(tabDraft<Origin | undefined>(editKey, undefined));
     setBranch(undefined);
-  }, [editKey]);
+  }
   useLayoutEffect(() => {
     if (!jump || jump.conversation !== conversationId) return;
     const target = scrollRef.current?.querySelector<HTMLElement>('[data-message-key="' + jump.id + '"]');
     if (!target) return;
-    setJump(undefined);
+    queueMicrotask(() => setJump(current => current === jump ? undefined : current));
     if (jump.quote && locateExcerpt(target, jump.quote)) return;
     target.scrollIntoView({ block: 'center' });
     if (!prefersReducedMotion()) target.animate([{ backgroundColor: 'var(--um-color-selected)' }, { backgroundColor: 'transparent' }], 1500);
@@ -1342,7 +1349,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </section>
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
-        {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions pane={scrollRef.current}
+        {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions paneRef={scrollRef}
           save={excerpt => {
             const row = messages.find(item => item.id === excerpt.message);
             if (row) void saveChatExcerpts(conversationId, projectId, [{ ...row, content: excerpt.range.toString() }]);
@@ -1358,7 +1365,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
             if (target && id !== conversationId) wrappedLoadSession(target);
             setJump({ id: message, conversation: id });
           }}
-          useReply={text => { setInput(value => '> ' + text.slice(0, 1000).replaceAll('\n', '\n> ') + '\n\n' + value); closeBranch(); }} />}
+          onUseReply={text => { setInput(value => '> ' + text.slice(0, 1000).replaceAll('\n', '\n> ') + '\n\n' + value); closeBranch(); }} />}
       </TooltipProvider>
     );
   }

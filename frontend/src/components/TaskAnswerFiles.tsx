@@ -19,11 +19,6 @@ const hints = {
   document: '仅评阅可提取的正文，最多 12000 字。',
 };
 
-export function answerReady(controls: AnswerControl[], text: string, files: AnswerFile[]) {
-  return (!!text.trim() || files.length > 0) && controls.every(c => !c.required || (c.available &&
-    (c.kind === 'text' ? !!text.trim() : files.filter(f => f.kind === c.kind).length === c.required)));
-}
-
 async function compressImage(file: File, limit: number) {
   const image = new Image();
   image.src = URL.createObjectURL(file);
@@ -50,8 +45,8 @@ function Preview({ file, kind }: AnswerFile) {
   const [url, setUrl] = useState('');
   useEffect(() => {
     const src = URL.createObjectURL(file);
-    setUrl(src);
-    return () => URL.revokeObjectURL(src);
+    const frame = requestAnimationFrame(() => setUrl(src));
+    return () => { cancelAnimationFrame(frame); URL.revokeObjectURL(src); };
   }, [file]);
   if (!url) return null;
   if (kind === 'image') return <img className="max-h-72 rounded-lg object-contain" alt={t('作答图片')} src={url} />;

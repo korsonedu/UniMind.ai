@@ -73,10 +73,15 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const term = query.trim().toLowerCase();
   const searchTabs = ['对话', ...(current ? ['本对话', '议题'] : []), '重要观点', '项目', '笔记', '知识点', '资料', '学习成果', '已收纳'];
   const [matches, setMatches] = useState<string[]>([]);
-  useEffect(() => {
+  const searchKey = scope + ':' + term;
+  const [lastSearch, setLastSearch] = useState(searchKey);
+  if (searchKey !== lastSearch) {
+    setLastSearch(searchKey);
     setHits(undefined);
     setMatches([]);
     setSearchFailed(false);
+  }
+  useEffect(() => {
     if (['项目', '本对话', '议题', '已收纳'].includes(scope) || (!term && scope === '对话')) return;
     const controller = new AbortController();
     const { signal } = controller;

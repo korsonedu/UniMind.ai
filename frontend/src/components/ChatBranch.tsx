@@ -12,33 +12,6 @@ import { useAuthStore } from '@/store/useAuthStore';
 
 export type Excerpt = { message: number; text: string; range: Range; top: number; left: number };
 
-export function highlightExcerpt(range: Range) {
-  if (!range.startContainer.isConnected || !CSS.highlights) return;
-  const highlight = new Highlight(range);
-  CSS.highlights.set('um-return', highlight);
-  window.setTimeout(() => { if (CSS.highlights.get('um-return') === highlight) CSS.highlights.delete('um-return'); }, 2500);
-}
-
-export function locateExcerpt(target: HTMLElement, quote: string) {
-  const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
-  const start = target.textContent.indexOf(quote);
-  if (!quote || start < 0) return false;
-  const range = document.createRange();
-  let offset = 0;
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const end = offset + (node.textContent?.length ?? 0);
-    if (start >= offset && start < end) range.setStart(node, start - offset);
-    if (start + quote.length <= end) {
-      range.setEnd(node, start + quote.length - offset);
-      range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
-      highlightExcerpt(range);
-      return true;
-    }
-    offset = end;
-  }
-  return false;
-}
-
 export function ChatConcept({ term }: { term: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [meaning, setMeaning] = useState('');
@@ -63,9 +36,10 @@ export function ChatConcept({ term }: { term: string }) {
   </Popover>;
 }
 
-export function ExcerptActions({ pane, open, save }: { save: (excerpt: Excerpt) => void; pane: HTMLDivElement | null; open: (excerpt: Excerpt, explain: boolean) => void }) {
+export function ExcerptActions({ paneRef, open, save }: { save: (excerpt: Excerpt) => void; paneRef: React.RefObject<HTMLDivElement | null>; open: (excerpt: Excerpt, explain: boolean) => void }) {
   const [excerpt, setExcerpt] = useState<Excerpt>();
   useEffect(() => {
+    const pane = paneRef.current;
     if (!pane) return;
     const update = () => {
       const selection = window.getSelection();
@@ -84,7 +58,7 @@ export function ExcerptActions({ pane, open, save }: { save: (excerpt: Excerpt) 
       document.removeEventListener('selectionchange', update);
       pane.removeEventListener('scroll', update);
     };
-  }, [pane]);
+  }, [paneRef]);
   if (!excerpt) return null;
   return createPortal(<div className="fixed z-50 flex overflow-hidden rounded-xl border bg-background text-sm shadow-lg [&_button]:px-4 [&_button]:py-3"
     style={{ top: excerpt.top, left: excerpt.left }} onPointerDown={e => e.preventDefault()}>
@@ -94,9 +68,9 @@ export function ExcerptActions({ pane, open, save }: { save: (excerpt: Excerpt) 
   </div>, document.body);
 }
 
-export function ChatBranch({ excerpt, explain, bot, projectId, close, sessions, revisit, useReply }: {
+export function ChatBranch({ excerpt, explain, bot, projectId, close, sessions, revisit, onUseReply }: {
   excerpt: Excerpt; explain: boolean; bot: Bot; projectId: number | null; close: () => void;
-  sessions: ConversationSession[]; revisit: (id: string, message: number) => void; useReply: (text: string) => void;
+  sessions: ConversationSession[]; revisit: (id: string, message: number) => void; onUseReply: (text: string) => void;
 }) {
   const branch = useAgentConversation({ recoverDrafts: false, getExtraPayload: () => ({
     project_id: projectId, chat_materials: { origin: { message: excerpt.message, action: 'branch', excerpt: excerpt.text } },
@@ -155,7 +129,7 @@ export function ChatBranch({ excerpt, explain, bot, projectId, close, sessions, 
             </div>)}
           {branch.waitingForReply && <span role="status">{t('思考中…')}</span>}
           {!branch.loading && last?.role === 'assistant' && last.id && <button className="my-3 text-xs text-muted-foreground"
-            onClick={() => useReply(last.content)}>{t('引用到主对话')}</button>}
+            onClick={() => onUseReply(last.content)}>{t('引用到主对话')}</button>}
           <div ref={end} />
         </div>
         <div className="flex gap-2 rounded-2xl border p-2">

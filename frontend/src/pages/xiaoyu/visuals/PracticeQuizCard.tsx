@@ -8,7 +8,7 @@ import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { normalizeOptions, processMathContent } from '@/lib/utils';
 import { queryKeys } from '@/lib/queryKeys';
-import { answerReady, TaskAnswerFiles, SubmittedFiles, type AnswerControl, type AnswerFile } from '@/components/TaskAnswerFiles';
+import { TaskAnswerFiles, SubmittedFiles, type AnswerControl, type AnswerFile } from '@/components/TaskAnswerFiles';
 import { AnswerAssistance } from '@/components/AnswerAssistance';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -72,6 +72,11 @@ interface SubmittedPractice {
   continuation?: string;
   assistance?: string | null;
   answers: { position: number; answer: string }[];
+}
+
+function answerReady(controls: AnswerControl[], text: string, files: AnswerFile[]) {
+  return (!!text.trim() || files.length > 0) && controls.every(c => !c.required || (c.available &&
+    (c.kind === 'text' ? !!text.trim() : files.filter(f => f.kind === c.kind).length === c.required)));
 }
 
 export function PracticeQuizCard({ payload, onResult }: { payload: PracticePayload; onResult?: () => void }) {

@@ -73,11 +73,15 @@ export function WorkbenchStudioPane({ projectId, requestedArtifact, onArtifactOp
     request: toolboxOpenRequest, view: null,
   });
   useEffect(() => {
-    if (!requestedArtifact || !studio.list.data) return;
-    if (studio.list.data.some(row => row.id === requestedArtifact)) {
-      setNavigation({ request: toolboxOpenRequest, view: { kind: 'artifact', id: requestedArtifact } });
-    } else toast.error(t('成果已不可用'));
-    onArtifactOpened?.();
+    const artifacts = studio.list.data;
+    if (!requestedArtifact || !artifacts) return;
+    const frame = requestAnimationFrame(() => {
+      if (artifacts.some(row => row.id === requestedArtifact)) {
+        setNavigation({ request: toolboxOpenRequest, view: { kind: 'artifact', id: requestedArtifact } });
+      } else toast.error(t('成果已不可用'));
+      onArtifactOpened?.();
+    });
+    return () => cancelAnimationFrame(frame);
   }, [requestedArtifact, studio.list.data, toolboxOpenRequest, onArtifactOpened]);
   const view = navigation.request === toolboxOpenRequest && !(isMobile && navigation.view?.kind === 'knowledge-tree') ? navigation.view : null;
   const scroll = useRef<HTMLDivElement>(null);

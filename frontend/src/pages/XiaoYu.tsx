@@ -596,13 +596,16 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const syncedLesson = useRef<number | undefined>(undefined);
   useEffect(() => {
     if (isMobile || !lesson?.source || !teachingMessage?.presenting || !query.data || syncedLesson.current === lesson.revision) return;
-    syncedLesson.current = lesson.revision;
     const { sourceId, updated, chunkId, span } = lesson.source;
-    if (notesVisible || workspace.sidebar.visible || (sidebar.view && !sourcesVisible) ||
-        (sourcesVisible && anchor?.sourceId !== sourceId) || !selected.some(row =>
-          row.id === sourceId && Date.parse(row.updated_at) === Date.parse(updated))) return;
-    setAnchor({ sourceId, chunkId, span, blockId: lesson.block });
-    openSidebar('project-sources');
+    const frame = requestAnimationFrame(() => {
+      syncedLesson.current = lesson.revision;
+      if (notesVisible || workspace.sidebar.visible || (sidebar.view && !sourcesVisible) ||
+          (sourcesVisible && anchor?.sourceId !== sourceId) || !selected.some(row =>
+            row.id === sourceId && Date.parse(row.updated_at) === Date.parse(updated))) return;
+      setAnchor({ sourceId, chunkId, span, blockId: lesson.block });
+      openSidebar('project-sources');
+    });
+    return () => cancelAnimationFrame(frame);
   }, [lesson, teachingMessage?.presenting, query.data, isMobile, notesVisible, workspace.sidebar.visible, sidebar.view,
     sourcesVisible, anchor, selected, openSidebar]);
   const resourcesOpen = chatVisible || !!sidebar.view || workspace.sidebar.visible || notesVisible;
@@ -645,23 +648,26 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   const [requestedArtifact, setRequestedArtifact] = useState<{ id: string; projectId: number }>();
   useEffect(() => {
     if (!inWorkbench || resourceParams.has('project') || Number(resourceParams.get('resourceProject')) !== projectId) return;
-    const sourceId = resourceParams.get('source');
-    const artifact = resourceParams.get('artifact');
-    const block = Number(resourceParams.get('block'));
-    if (sourceId) {
-      selectView(projectId, 'chat');
-      onSelect({ sourceId, chunkId: Number(resourceParams.get('chunk')) || undefined });
-    } else if (artifact) {
-      selectView(projectId, 'chat');
-      setRequestedArtifact({ id: artifact, projectId });
-      openSidebar('studio');
-    } else if (block) {
-      if (!buildId) return;
-      locateMention(block);
-    }
-    const next = new URLSearchParams(resourceParams);
-    for (const key of ['resourceProject', 'source', 'chunk', 'artifact', 'block']) next.delete(key);
-    setResourceParams(next, { replace: true });
+    const frame = requestAnimationFrame(() => {
+      const sourceId = resourceParams.get('source');
+      const artifact = resourceParams.get('artifact');
+      const block = Number(resourceParams.get('block'));
+      if (sourceId) {
+        selectView(projectId, 'chat');
+        onSelect({ sourceId, chunkId: Number(resourceParams.get('chunk')) || undefined });
+      } else if (artifact) {
+        selectView(projectId, 'chat');
+        setRequestedArtifact({ id: artifact, projectId });
+        openSidebar('studio');
+      } else if (block) {
+        if (!buildId) return;
+        locateMention(block);
+      }
+      const next = new URLSearchParams(resourceParams);
+      for (const key of ['resourceProject', 'source', 'chunk', 'artifact', 'block']) next.delete(key);
+      setResourceParams(next, { replace: true });
+    });
+    return () => cancelAnimationFrame(frame);
   }, [inWorkbench, resourceParams, projectId, onSelect, selectView, openSidebar, locateMention, buildId, setResourceParams]);
   const citationContext = {
     ask: (passage: SourcePassage, image?: string) => {

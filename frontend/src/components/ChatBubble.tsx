@@ -4,7 +4,7 @@ import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
-import { notesApi } from '@/lib/notes';
+import { saveChatExcerpts } from '@/lib/chatExcerpts';
 import { SentMaterials, type Origin } from './ChatMaterials';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
 import { ProjectSourceChip, type ProjectAttachment } from './workbench/ProjectSourceChip';
@@ -85,24 +85,6 @@ interface ChatBubbleProps {
   streaming?: boolean;
   generatedImages?: boolean;
   markdownComponents?: Components;
-}
-
-export async function saveChatExcerpts(conversationId: string, chatProject: number | null | undefined, rows: ChatBubbleMessage[]) {
-  const base = '/xiaoyu?' + (chatProject ? 'project=' + chatProject + '&' : '') + 'conversation=' + conversationId;
-  const content = rows.map(row => {
-    const block = (row.metadata?.ulp as TeachingMarker | undefined)?.title;
-    const by = row.role === 'user' ? t('我') : t('小宇');
-    const label = [by, block, row.timestamp && new Date(row.timestamp).toLocaleString()].filter(Boolean).join(' · ');
-    return label + '\n\n> ' + row.content.replaceAll('\n', '\n> ') + '\n\n[原对话](' + base + '&message=' + row.id + ')';
-  }).join('\n\n---\n\n');
-  try {
-    let save: Promise<void> | undefined;
-    window.dispatchEvent(new CustomEvent('unimind:append-excerpt', { detail: { content, accept: (result: Promise<void>) => { save = result; } } }));
-    if (save) await save;
-    else await notesApi.create(null, { title: rows[0].content.slice(0, 40), content });
-    toast.success(t('已添加到笔记'));
-    return true;
-  } catch { toast.error(t('笔记保存失败，请重试。')); return false; }
 }
 
 const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
