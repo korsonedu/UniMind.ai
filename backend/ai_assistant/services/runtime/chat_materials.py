@@ -52,7 +52,7 @@ class ChatMaterials(serializers.Serializer):
     origin = Origin(required=False)
 
 
-def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
+def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0, *, require_origin):
     if kind in ('对话', '分支', '重要观点'):
         rows = AIChatMessage.objects.filter(user=user, bot__is_xiaoyu=True).exclude(content='[Thinking...]')
         if kind == '分支':
@@ -124,7 +124,6 @@ def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
         extra = {}
         if kind in ('对话', '分支', '重要观点'):
             if row.role == 'assistant':
-                from .ulr_history import require_origin
                 try:
                     require_origin(user, row.bot_id, row.pk)
                 except (PermissionDenied, ValidationError, NotFound):
@@ -164,7 +163,7 @@ def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
                'version': sha256(version.encode()).hexdigest()}
 
 
-def resolve(user, bot_id, materials):
+def resolve(user, bot_id, materials, *, require_origin):
     result = {}
     if passage := materials.get('passage'):
         try:
@@ -191,7 +190,6 @@ def resolve(user, bot_id, materials):
         if not row:
             raise ValidationError('原消息已不存在。')
         if row.role == 'assistant':
-            from .ulr_history import require_origin
             require_origin(user, bot_id, row.pk)
         excerpt = origin.get('excerpt') or ''
         at = max(0, row.content.find(excerpt) - 800) if excerpt else 0
@@ -203,7 +201,7 @@ def resolve(user, bot_id, materials):
                 result['origin']['question'] = prompt.content[:4000]
     for ref in materials.get('references', []):
         found = next(lookup(user, ref['kind'], pk=ref['id'], chunk_id=ref.get('chunk_id'),
-                            offset=ref.get('offset', 0)), None)
+                            offset=ref.get('offset', 0), require_origin=require_origin), None)
         if not found or found['version'] != ref['version']:
             raise PermissionDenied('引用已更新或不可用，请重新选择。')
         result.setdefault('references', []).append(found)

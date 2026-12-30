@@ -46,6 +46,7 @@ from ai_assistant.services.facts.course_context import (
 from ai_assistant.services.facts.asset_citations import asset_citations, note_citation_rows
 from ai_assistant.services.facts.chat_images import prepare_chat_images
 from .chat_materials import ChatMaterials, resolve
+from .ulr_history import require_origin
 from .task_context import history_digest, task_context, task_context_data, task_course_visual
 from ai_assistant.services.runtime.ulr_config import standalone_ulr
 
@@ -188,7 +189,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     if passage := selected.get('passage'):
                         if not workbench or passage['sourceId'] not in workbench.source_versions or ('region' in passage and not chat_images):
                             raise ValidationError('请在本次项目资料范围内重新选择原文。')
-                    resolved = resolve(user, bot.pk, selected)
+                    resolved = resolve(user, bot.pk, selected, require_origin=require_origin)
                     metadata['chat_materials'] = selected
                     metadata['chat_references'] = [{k: v for k, v in ref.items() if k != 'text'}
                                                    for ref in resolved.get('references', [])]
@@ -330,7 +331,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if not AIUsageReservation.objects.filter(pk=reservation.pk, status='pending', attempt_id=reservation.attempt_id).exists():
                     raise DshUnavailable('本轮运行已失效，请恢复当前请求。')
                 if selected:
-                    if resolve(user, bot.pk, selected) != resolved:
+                    if resolve(user, bot.pk, selected, require_origin=require_origin) != resolved:
                         raise ValidationError('引用发生变化，请重试。')
                     if selected.get('origin'):
                         context_sources['origin_message'] = selected['origin']['message']

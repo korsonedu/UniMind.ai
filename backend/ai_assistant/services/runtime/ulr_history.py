@@ -144,7 +144,7 @@ def require_receipt_sources(user, receipt):
         require_origin(user, answer['bot_id'], origin)
     if refs := answer_sources.get('chat_references'):
         from .chat_materials import resolve
-        resolve(user, answer['bot_id'], {'references': refs})
+        resolve(user, answer['bot_id'], {'references': refs}, require_origin=require_origin)
     if 'workbench_sources' in answer_sources:
         require_workbench_source_versions(user, project_id, answer_sources['workbench_project'],
                                           answer_sources['workbench_sources'])

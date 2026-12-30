@@ -40,7 +40,7 @@ def task_course_visual(user, claims, message):
 
 def task_context_data(user, claims, message, *, history_limit, reauthorize=False):
     """Resolve history and sources only for the authenticated product turn."""
-    from ai_assistant.services.runtime.ulr_history import chat_history, fit_history, scoped_history
+    from ai_assistant.services.runtime.ulr_history import chat_history, fit_history, require_origin, scoped_history
     current = task_message(user, claims, message)
     materials = current.metadata.get('chat_materials', {})
     origin = materials.get('origin', {})
@@ -54,7 +54,7 @@ def task_context_data(user, claims, message, *, history_limit, reauthorize=False
     scope = {}
     if materials:
         from .chat_materials import resolve
-        scope['chat_materials'] = resolve(user, current.bot_id, materials)
+        scope['chat_materials'] = resolve(user, current.bot_id, materials, require_origin=require_origin)
     if reauthorize:
         recent = [] if only_original else scoped_history(user, current)[-history_limit:]
         history = [row for row, *_ in recent]

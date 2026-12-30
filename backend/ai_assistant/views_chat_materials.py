@@ -51,8 +51,9 @@ class ChatReferenceView(APIView):
 
     def get(self, request):
         from .services.runtime.chat_materials import Reference, lookup, resolve
+        from .services.runtime.ulr_history import require_origin
         if 'id' in request.query_params:
             item = Reference(data=request.query_params)
             item.is_valid(raise_exception=True)
-            return Response(resolve(request.user, None, {'references': [item.validated_data]})['references'][0])
-        return Response(list(lookup(request.user, request.query_params.get('kind'), request.query_params.get('q', '')[:120])))
+            return Response(resolve(request.user, None, {'references': [item.validated_data]}, require_origin=require_origin)['references'][0])
+        return Response(list(lookup(request.user, request.query_params.get('kind'), request.query_params.get('q', '')[:120], require_origin=require_origin)))

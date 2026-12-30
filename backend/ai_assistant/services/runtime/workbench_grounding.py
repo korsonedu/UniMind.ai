@@ -78,7 +78,7 @@ def active_sources(project, source_ids=None, *, error_field='workbench_source_id
         video_platform=KeyTextTransform('platform', 'metadata'),
         video_id=KeyTextTransform('external_id', 'metadata'),
         video_part=KeyTextTransform('part', 'metadata'),
-    ).order_by('-is_primary', '-created_at', 'pk'))
+    ).order_by('-is_primary', 'created_at', 'pk'))
     if source_ids is not None and len(sources) != len(source_ids):
         raise ValidationError({error_field: '资料必须属于当前项目且已就绪。'})
     return sources
