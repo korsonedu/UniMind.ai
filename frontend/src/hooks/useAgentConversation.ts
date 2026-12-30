@@ -765,7 +765,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
     }
   }, [abortStream, setConversationId, setProjectId]);
 
-  const updateMessage = useCallback(async (messageId: number, change: { important: boolean } | { field: 'board_step' | 'lesson_step'; step: number | null }) => {
+  const updateMessage = useCallback(async (messageId: number, change: { important: boolean } | { revisited: true } | { field: 'board_step' | 'lesson_step'; step: number | null }) => {
     const id = conversationIdRef.current;
     const epoch = recoveryEpochRef.current;
     try {
@@ -774,6 +774,7 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       const next = updateConversationMessages(id, rows => rows.map(row => row.id !== messageId ? row :
         { ...row, metadata: { ...row.metadata, ...data } }));
       syncSession(id, next);
+      return true;
     } catch { toast.error(t('标记保存失败，请重试。')); }
   }, [updateConversationMessages, syncSession]);
 

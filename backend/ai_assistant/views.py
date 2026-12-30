@@ -517,7 +517,11 @@ class AIChatMessageDeleteView(APIView):
         from django.shortcuts import get_object_or_404
         row = get_object_or_404(AIChatMessage.objects.select_for_update(), user=request.user, pk=pk,
                                 bot__is_xiaoyu=True, role__in=['user', 'assistant'])
-        if 'important' in request.data:
+        if request.data.get('revisited') is True:
+            if row.role != 'assistant' or (row.metadata.get('ulp') or {}).get('module') != 'verify':
+                raise serializers.ValidationError('请从独立验证中回看讲解。')
+            patch = {'revisited': True}
+        elif 'important' in request.data:
             patch = {'important': serializers.BooleanField().run_validation(request.data['important'])}
         else:
             field = serializers.ChoiceField(choices=['board_step', 'lesson_step']).run_validation(request.data.get('field'))

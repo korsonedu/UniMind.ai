@@ -37,6 +37,22 @@ def prepare_practice_card(reservation, question_points, current_questions, paylo
             'question_points': [question_points[pk] for pk in question_ids], 'display': display}})
 
 
+def remaining_practice(user, binding, questions, positions):
+    from uuid import uuid4
+    ids = binding['question_ids']
+    if len(positions) == len(ids):
+        return None
+    points = binding.get('question_points') or [binding.get('point_id')] * len(ids)
+    pending = [i for i in range(len(ids)) if i + 1 not in positions]
+    remaining = [ids[i] for i in pending]
+    session = uuid4()
+    rows = [{'id': pk, **question_snapshot(questions[pk])} for pk in remaining]
+    PracticeSubmission.objects.create(user=user, session_id=session, answers_hash='', response={'ulr_practice': {
+        'source': binding['source'], 'question_ids': remaining, 'question_points': [points[i] for i in pending],
+        'display': _practice_display_fingerprint(rows)}})
+    return str(session)
+
+
 def validate_practice_card(user, binding, answers, request):
     from ai_assistant.services.ulr_capabilities import require_visible_practice_sources
     from quizzes.ai_workflow import validate_exam_answers

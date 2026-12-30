@@ -187,7 +187,9 @@ def summarize_tool_result(tool_name: str, result) -> str:
         'read_workbench_source_chunks': lambda r: f"已读取 {len(r.get('chunks', []))} 个片段",
         'get_practice_questions': lambda r: f"抽取 {len(r.get('questions', []))} 道练习题",
         'grade_student_answer': lambda r: f"得分 {r.get('score', 0)}/{r.get('max_score', 0)}" + (
-            ' · ' + {'concept_error': '概念错误', 'calculation_error': '计算失误', 'careless_mistake': '审题失误'}.get(
+            ' · ' + {'concept_error': '概念错误', 'calculation_error': '计算失误', 'careless_mistake': '审题失误',
+                     'derivation': '推导', 'expression': '表达', 'transfer': '迁移', 'time_limit': '用时',
+                     'insufficient_evidence': '依据不足'}.get(
                 r.get('error_analysis', {}).get('type', ''), ''
             ) if r.get('error_analysis', {}).get('type') else ''
         ) + (f" · 推荐{len(r.get('remediation_questions', []))}道变式题" if r.get('remediation_questions') else ''),

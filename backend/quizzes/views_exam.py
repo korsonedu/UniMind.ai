@@ -23,6 +23,7 @@ from quizzes.services.practice_results import (
     exam_result_payload,
     exam_status_payload,
     question_snapshot,
+    remaining_practice,
     validate_practice_card,
     versioned_question_snapshot,
 )
@@ -110,6 +111,7 @@ class SubmitExamView(APIView):
             if prepared:
                 # Check the full card above, then grade only attempted questions.
                 positions = [i for i, row in enumerate(questions_data, 1) if (row.get('answer') or '').strip()]
+                continuation = remaining_practice(request.user, binding, questions, positions)
                 questions_data = [questions_data[i - 1] for i in positions]
                 questions = {int(row['question_id']): questions[int(row['question_id'])] for row in questions_data}
             if questions is None:
@@ -159,6 +161,8 @@ class SubmitExamView(APIView):
                 transaction.on_commit(staged.files.clear)
             response = {'status': 'processing', 'exam_id': exam.id, 'total_questions': len(questions_data)}
             if prepared:
+                if continuation:
+                    response['continuation'] = continuation
                 response['practice_positions'] = positions
                 response['assistance'] = assistance
                 prepared.answers_hash = answers_hash
@@ -233,7 +237,8 @@ class ExamSubmissionView(APIView):
         exam = get_object_or_404(QuizExam, user=request.user, pk=saved.get('exam_id'))
         task = getattr(exam, 'learning_task', None)
         positions = saved.get('practice_positions')
-        return Response({'exam_id': exam.pk, 'assistance': task.assistance if task else saved.get('assistance'), 'answers': [
+        return Response({'exam_id': exam.pk, 'continuation': saved.get('continuation'),
+                         'assistance': task.assistance if task else saved.get('assistance'), 'answers': [
             {'position': positions[item.position - 1] if positions else item.position, 'answer': item.user_answer}
             for item in exam.results.order_by('position', 'id')
         ]})

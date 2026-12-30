@@ -331,6 +331,9 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     evidence = observation(current, intent, proposal, text)
     interrupted = ('project_dialogue' in state or proposal.get('interrupted')
                    or bool(state['history'] and state['history'][-1].get('interrupted')))
+    if evidence and evidence['condition'] == 'no_in_app_hint' and project.learning_events.filter(
+            pk=data['revision'], message__metadata__revisited=True).exists():
+        evidence.update(condition='assisted', checked=False)
     if interrupted and evidence and evidence['condition'] == 'no_in_app_hint':
         evidence.update(condition='unknown', checked=False)
     review = schedule_review(current, project.user_id, evidence, submitted_at)

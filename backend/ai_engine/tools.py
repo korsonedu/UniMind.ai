@@ -166,7 +166,7 @@ GRADING_RESULT_SCHEMA = {
             "properties": {
                 "type": {
                     "type": "string",
-                    "enum": ["concept_error", "calculation_error", "careless_mistake"],
+                    "enum": ["concept_error", "calculation_error", "careless_mistake", "derivation", "expression", "transfer", "time_limit", "insufficient_evidence"],
                     "description": "错因类型",
                 },
                 "reasoning": {"type": "string", "description": "错因详细分析"},

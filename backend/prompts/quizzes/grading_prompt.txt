@@ -32,7 +32,7 @@
   - 2（困难回忆）：得分率 60%–75% 或核心步骤有明显遗漏/卡顿
   - 3（正常掌握）：得分率 75%–95% 或思路基本完整但细节略有瑕疵
   - 4（熟练掌握）：得分率 >= 95% 且推导完整、表述准确
-- error_analysis: 仅当 score < max_score * 0.6 时填写；若 score >= max_score * 0.6 则设为 null。格式：{{"type": "concept_error|calculation_error|careless_mistake", "reasoning": "错因详细分析", "suggested_focus": "针对性强化建议"}}。三种错因类型：concept_error（概念/公式错误）、calculation_error（计算失误）、careless_mistake（审题/粗心）
+- error_analysis: 仅当 score < max_score * 0.6 时填写；若 score >= max_score * 0.6 则设为 null。格式：{{"type": "concept_error|calculation_error|careless_mistake|derivation|expression|transfer|time_limit|insufficient_evidence", "reasoning": "仅引用原答可见的依据", "suggested_focus": "针对性强化建议"}}。依次为概念、计算、审题、推导、表达、迁移、用时、依据不足。只有明确的过程证据才判断类型，缺少理由时优先标记依据不足，不能假设学生粗心、超时或遗忘。
 
 【格式约束】
 - JSON 字符串内引用词语、术语或学生答案时，不要使用英文双引号，统一改用中文引号「」；确保整个 JSON 合法。

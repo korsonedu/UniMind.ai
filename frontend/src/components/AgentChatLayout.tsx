@@ -308,8 +308,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const sidebarChat = !!workbench?.sidebarChat;
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
-  const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
-  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
+  const [reviewing, setReviewing] = useState<number>();
+  const verifyId = workbench?.hideBefore;
+  const start = verifyId ? messages.findIndex(message => message.id === verifyId) : 0;
+  const visibleMessages = messages.filter((message, i) => (reviewing === verifyId || i >= start) && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
   const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
     workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages,
     rows => saveChatExcerpts(conversationId, projectId, rows));
@@ -815,7 +817,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </div>;
 
   const mobileLesson = mobileLayout && workbench?.mobileLesson;
-  const projects = projectQuery ? projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) : projectControls.projects;
+  const projects = projectControls.projects.filter(project => !project.is_archived &&
+    (!projectQuery || project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())));
   const projectLabel = selectedProjectName || t('自由对话');
   const picker = (position: 'header' | 'title') => <Popover open={projectPickerOpen === position} onOpenChange={open => {
     setProjectPickerOpen(open ? position : null);
@@ -1018,6 +1021,16 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       }
     }
     const items: React.ReactNode[] = [];
+    if (verifyId && start > 0) {
+      const expanded = reviewing === verifyId;
+      items.push(<button key="verify-review" type="button" className="um-agent-button mx-auto" aria-expanded={expanded}
+        disabled={loading} onClick={async () => {
+          if (!expanded && !await chat.updateMessage(verifyId, { revisited: true })) return;
+          setReviewing(expanded ? undefined : verifyId);
+          const previous = messages.slice(0, start).reverse().find(row => row.role === 'assistant' && row.content && row.id);
+          setJump({ id: expanded ? verifyId : previous?.id || verifyId, conversation: conversationId });
+        }}>{t(expanded ? '收起讲解，返回作答' : '回看讲解（将记录为有辅助）')}</button>);
+    }
     const liveStart = loading
       ? visibleMessages.reduce((last, message, i) => message.role === 'user' ? i : last, 0)
       : visibleMessages.length;
