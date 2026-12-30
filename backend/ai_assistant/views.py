@@ -435,7 +435,7 @@ class AIChatListView(generics.ListAPIView):
         if term := request.query_params.get('search', '').strip():
             titled = Conversation.objects.filter(user=request.user).filter(
                 Q(previous_titles__icontains=term) | Q(title__icontains=term)).values('conversation_id')
-            return Response(list(messages.filter(Q(content__icontains=term) | Q(conversation_id__in=titled))
+            return Response(list(messages.filter(Q(content__icontains=term) | Q(metadata__topic_title__icontains=term) | Q(conversation_id__in=titled))
                                  .values_list('conversation_id', flat=True).distinct()))
         rows = list(messages.values('conversation_id').annotate(
             count=Count('pk'), first=Min('pk', filter=Q(role='user')), last=Max('timestamp'),

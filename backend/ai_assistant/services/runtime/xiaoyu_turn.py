@@ -170,6 +170,11 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                             **learning_activity_metadata(request, conversation_id), **interaction,
                             'ui_language': request_language(request),
                             'runtime_request_id': str(reservation.request_id), 'trace_id': trace_id}
+                if message.strip().lower().startswith((
+                    '换个话题', '换一个话题', '接下来讨论', '接下来我们讨论', '接下来学习', '转到另一个问题',
+                    '换个问题', '下一个议题', '另一个话题', '下面讨论', '转而讨论', '接着学一下',
+                    'new topic', "let's switch to ", "let's discuss ")):
+                    metadata['topic_start'] = True
                 if workbench and workbench.sources:
                     metadata['workbench_attachments'] = workbench.message_attachments
                 if course_context:
@@ -411,9 +416,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if learning_diagnostics.active():
                     learning_diagnostics.capture(current, answer)
                 title = conversation.title
-                topic_change = conversation.auto_title and message.strip().lower().startswith((
-                    '换个话题', '换一个话题', '接下来讨论', '接下来我们讨论', '接下来学习', '转到另一个问题',
-                    'new topic', "let's switch to ", "let's discuss "))
+                topic_change = conversation.auto_title and user_event['metadata'].get('topic_start')
                 needs_title = not title
                 if not title:
                     title = ' '.join(message.split())[:80 if request_language(request) == 'en' else 15]

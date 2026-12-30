@@ -71,13 +71,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [searchFailed, setSearchFailed] = useState(false);
   const current = sessions.find(row => row.id === activeSessionId);
   const term = query.trim().toLowerCase();
-  const searchTabs = ['对话', ...(current ? ['本对话'] : []), '重要观点', '项目', '笔记', '知识点', '资料', '学习成果', '已收纳'];
+  const searchTabs = ['对话', ...(current ? ['本对话', '议题'] : []), '重要观点', '项目', '笔记', '知识点', '资料', '学习成果', '已收纳'];
   const [matches, setMatches] = useState<string[]>([]);
   useEffect(() => {
     setHits(undefined);
     setMatches([]);
     setSearchFailed(false);
-    if (['项目', '本对话', '已收纳'].includes(scope) || (!term && scope === '对话')) return;
+    if (['项目', '本对话', '议题', '已收纳'].includes(scope) || (!term && scope === '对话')) return;
     const controller = new AbortController();
     const { signal } = controller;
     const timer = window.setTimeout(async () => {
@@ -191,9 +191,18 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   }
   const filtered = (scope === '已收纳' ? all.filter(row => row.isArchived) : scope === '对话' ? (term ? all : ordered) : [])
     .filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(term));
-  const found: SearchHit[] = scope === '本对话' ? (current?.messages ?? [])
-    .filter(row => row.id && !row.toolStep && !row.streaming && (term ? row.content.toLowerCase().includes(term) : row.role === 'user' || row.metadata?.important))
-    .map(row => ({ id: String(row.id), conversation_id: current?.conversationId, title: (row.metadata?.important ? '★ ' : '') + (row.role === 'user' ? t('我') : t('小宇')), text: row.content }))
+  const found: SearchHit[] = scope === '本对话' || scope === '议题' ? (current?.messages ?? []).flatMap((row, index, rows) => {
+    if (!row.id || row.toolStep || row.streaming) return [];
+    const topic = row.metadata?.topic_title || row.metadata?.ulp?.title;
+    const marked = row.metadata?.important;
+    const starts = row.role === 'user' && (row.metadata?.topic_start || index === 0 ||
+      Date.parse(row.timestamp || '') - Date.parse(rows[index - 1]?.timestamp || '') >= 30 * 60 * 1000);
+    if (scope === '议题' && !topic && !starts && !marked) return [];
+    if (!term && scope === '本对话' && row.role !== 'user' && !marked) return [];
+    const title = (marked ? '★ ' : '') + (topic || (row.role === 'user' ? t('我') : t('小宇')));
+    if (term && !(title + ' ' + row.content).toLowerCase().includes(term)) return [];
+    return [{ id: String(row.id), conversation_id: current?.conversationId, title, text: row.content }];
+  })
     : scope === '项目' ? controls.projects.filter(row => row.name.toLowerCase().includes(term)).map(row => ({ project_id: row.id, title: row.name }))
     : scope === '已收纳' || (scope === '对话' && !term) ? [] : hits ?? [];
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
@@ -334,7 +343,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
             })}
             <ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>
             {searchFailed ? <p role="alert">{t('搜索失败，请重试。')}</p> : !found.length && !filtered.length &&
-              <p className="um-agent-empty">{!hits && !['项目', '已收纳', '本对话'].includes(scope) && (term || scope !== '对话') ? t('搜索中…') : t('暂无匹配内容')}</p>}
+              <p className="um-agent-empty">{!hits && !['项目', '已收纳', '本对话', '议题'].includes(scope) && (term || scope !== '对话') ? t('搜索中…') : t('暂无匹配内容')}</p>}
           </nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>

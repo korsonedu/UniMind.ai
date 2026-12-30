@@ -199,11 +199,15 @@ def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', 
                 return None
             with transaction.atomic():
                 current = conversation.filter(title=expected_title).select_for_update().first()
-                if not current or (pending_job is not None and not current.auto_title):
+                if not current or (expected_title and not current.auto_title):
                     return None
                 if _authorized_title_inputs(messages, user_msg, assistant_msg, lock_transcripts=True) != source_snapshot:
                     return None
                 updated = conversation.filter(title=expected_title).update(title=title, previous_titles=current.titles_before(title))
+                if updated:
+                    question = messages.select_for_update().get(pk=user_msg.pk)
+                    question.metadata = {**question.metadata, 'topic_title': title}
+                    question.save(update_fields=['metadata'])
                 # Consume the claim with the title write, even if the title stays the same.
                 if pending_job is not None and not pending_job.delete()[0]:
                     transaction.set_rollback(True)
