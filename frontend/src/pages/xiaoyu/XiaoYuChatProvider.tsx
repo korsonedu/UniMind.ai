@@ -154,8 +154,10 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       const { data } = await api.get<ProjectLearning>(`/ai/projects/${id}/learning/`, { headers: { 'Accept-Language': language }, params: explicitConversation ? { conversation_id: explicitConversation } : undefined });
       const current = chatRef.current;
       if (!current.bot || sequence !== openSequence.current || chatRef.current.getSelectionVersion() !== selectionVersion || useAuthStore.getState().user?.id !== userId) return;
-      const selectedId = explicitConversation || data.conversation_id
-        || current.sessions.filter(session => session.projectId === id && session.conversationId).at(-1)?.conversationId;
+      const prior = current.sessions.filter(session => session.projectId === id && session.conversationId && !session.isArchived);
+      const latestRead = prior.filter(session => session.reading).sort((a, b) => Date.parse(b.reading!.at) - Date.parse(a.reading!.at))[0];
+      const selectedId = explicitConversation || (latestRead && Date.parse(latestRead.reading!.at) > Date.parse(prior.at(-1)!.lastTime)
+        ? latestRead.conversationId : data.conversation_id || prior.at(-1)?.conversationId);
       const graphReady = prepareGraph && (async () => {
         const trees = await queryClient.ensureQueryData(workbenchMotherTreesQuery(id)).catch(() => undefined);
         const buildId = workbenchGraphBuildId(data, trees);
@@ -180,6 +182,9 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         : candidates.at(-1);
       if (explicitConversation && !target && messages.length) throw new Error(t('这段对话不属于当前项目，或已删除。'));
       if (target) {
+        const previousSession = prior.find(row => row.conversationId === target.conversationId);
+        target.reading = previousSession?.reading;
+        target.projectArchived = previousSession?.projectArchived;
         current.setSessions(previous => [...previous.filter(item => item.conversationId !== target.conversationId), target]);
         current.handleLoadSession(target, false, true);
       } else {

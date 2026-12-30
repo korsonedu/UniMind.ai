@@ -5,7 +5,7 @@ from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Length
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -373,6 +373,8 @@ class ProjectSourceDetailView(ProjectSourceView):
         self.add_build_source_counts([source])
         from .models import AIChatMessage, Conversation
         data = ProjectSourceDetailSerializer(source).data
+        if source.reading_position.get('updated') == data['updated_at']:
+            data['reading_position'] = source.reading_position
         conversations = Conversation.objects.filter(user=request.user, project_id=pk).values('conversation_id')
         questions = AIChatMessage.objects.filter(user=request.user, bot__is_xiaoyu=True, role='user',
             conversation_id__in=conversations, metadata__chat_materials__passage__sourceId=str(source.pk),
@@ -385,6 +387,19 @@ class ProjectSourceDetailView(ProjectSourceView):
     def patch(self, request, pk, source_id):
         with transaction.atomic():
             source = get_object_or_404(self.sources(pk).select_for_update(), pk=source_id)
+            if request.data.get('action') == 'read':
+                updated = serializers.DateTimeField().run_validation(request.data.get('updated'))
+                if source.updated_at != updated or source.status != ProjectSource.Status.READY:
+                    return Response(status=409)
+                position = {'updated': ProjectSourceSummarySerializer(source).data['updated_at']}
+                if request.data.get('chunkId'):
+                    chunk = get_object_or_404(source.chunks, pk=serializers.IntegerField(min_value=1).run_validation(request.data['chunkId']))
+                    position['chunkId'] = chunk.pk
+                else:
+                    position['pageNumber'] = serializers.IntegerField(min_value=1, max_value=source.unit_count).run_validation(request.data.get('pageNumber'))
+                source.reading_position = position
+                source.save(update_fields=['reading_position'])
+                return Response(position)
             payload = ProjectSourcePatchSerializer(data=request.data)
             payload.is_valid(raise_exception=True)
             data = payload.validated_data

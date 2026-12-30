@@ -225,9 +225,12 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         params.set('source', hit.id!);
         if (hit.chunk_id) params.set('chunk', String(hit.chunk_id));
       }
-      if (scope === '学习成果') params.set('artifact', hit.id!);
+      if (scope === '学习成果') {
+        if (hit.id?.startsWith('outcome-')) params.set('learning_view', 'report');
+        else params.set('artifact', hit.id!);
+      }
       if (scope === '知识点' && hit.block_id) params.set('block', String(hit.block_id));
-      if (scope !== '项目') params.set('resourceProject', String(hit.project_id));
+      if (scope !== '项目' && !params.has('learning_view')) params.set('resourceProject', String(hit.project_id));
       navigate('/xiaoyu?' + params);
     }
     setSearchOpen(false);

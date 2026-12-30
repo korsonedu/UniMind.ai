@@ -75,6 +75,31 @@ def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
             'build', 'block_assignment__step')
         title, body = 'name', 'goal_statement'
     elif kind in ('资料', '学习成果'):
+        if kind == '学习成果' and (not pk or pk.startswith('outcome-')):
+            from ai_assistant.models import ProjectLearningEvent
+            events = ProjectLearningEvent.objects.filter(project__user=user, kind='complete',
+                content__has_key='summary').exclude(content__has_key='exclude_from_recall')
+            if pk:
+                key = pk.removeprefix('outcome-')
+                if not key.isascii() or not key.isdigit() or not 0 < int(key) < 2**63:
+                    return
+                events = events.filter(pk=int(key))
+            if term:
+                events = events.filter(Q(content__summary__goal__icontains=term) |
+                                       Q(content__summary__stages__icontains=term) | Q(project__name__icontains=term))
+            if has_learning_feature(user, 'quiz.exam'):
+                for event in events[:5]:
+                    summary = event.content['summary']
+                    title = summary['goal']
+                    lines = ['结项记录 · ' + event.created_at.date().isoformat(), title]
+                    for stage in summary['stages']:
+                        score = '暂无评分' if stage.get('score') is None else f"{stage['score']}/{stage['max_score']}"
+                        lines.append(stage['title'] + ' · ' + score)
+                    text = '\n'.join(lines)[:3000]
+                    yield {'kind': kind, 'id': f'outcome-{event.pk}', 'project_id': event.project_id,
+                           'title': title, 'text': text, 'version': sha256(text.encode()).hexdigest()}
+            if pk:
+                return
         model = ProjectSource if kind == '资料' else ProjectStudioArtifact
         rows = model.objects.filter(user=user, project__user=user, status='ready')
         if kind == '资料':

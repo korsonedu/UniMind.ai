@@ -68,6 +68,10 @@ export function useWorkbenchSources(projectId: number, showAlignments = false, a
   });
 }
 
+export function rememberReading(projectId: number, source: ProjectSourceDetail, position: { pageNumber: number } | { chunkId: number }) {
+  return api.patch(sourceUrl(projectId, source.id), { action: 'read', updated: source.updated_at, ...position });
+}
+
 export function useWorkbenchSourceDetail(projectId: number | undefined, sourceId: string, summary?: ProjectSourceSummary) {
   return useQuery({
     queryKey: queryKeys.workbench.source(projectId, sourceId, summary?.status, summary?.updated_at),

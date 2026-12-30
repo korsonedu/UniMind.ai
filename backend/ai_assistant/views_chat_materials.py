@@ -50,5 +50,9 @@ class ChatReferenceView(APIView):
     permission_classes = [IsMember]
 
     def get(self, request):
-        from .services.runtime.chat_materials import lookup
+        from .services.runtime.chat_materials import Reference, lookup, resolve
+        if 'id' in request.query_params:
+            item = Reference(data=request.query_params)
+            item.is_valid(raise_exception=True)
+            return Response(resolve(request.user, None, {'references': [item.validated_data]})['references'][0])
         return Response(list(lookup(request.user, request.query_params.get('kind'), request.query_params.get('q', '')[:120])))

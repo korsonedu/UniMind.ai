@@ -4,7 +4,7 @@ import { t } from '@/i18n';
 import { Link } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
-import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
+import { rememberReading, sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
 import type { PageRegion, ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { WorkbenchCitationContext, type GraphPassage } from './workbenchCitations';
@@ -78,7 +78,7 @@ function ImagePreview({ path, title, page = 1 }: { path: string; title: string; 
   </div>;
 }
 
-function PageImages({ path, count, page }: { path: string; count: number; page: number }) {
+function PageImages({ path, count, page, onScroll }: { path: string; count: number; page: number; onScroll: React.UIEventHandler<HTMLDivElement> }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(new Set<number>());
   useEffect(() => {
@@ -101,7 +101,7 @@ function PageImages({ path, count, page }: { path: string; count: number; page: 
     scroller.current?.children[page - 1]?.scrollIntoView({ block: 'start' });
   }, [page, count]);
 
-  return <div ref={scroller} className="um-source-pages">
+  return <div ref={scroller} className="um-source-pages" onScroll={onScroll}>
     {Array.from({ length: count }, (_, i) => i + 1).map(number =>
       <div key={number} style={{ aspectRatio: '1 / 1.414' }} data-page={number} onLoad={event => {
         const image = event.target as HTMLImageElement;
@@ -148,7 +148,9 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   const [previewChoice, setPreviewChoice] = useState<{ anchor: SourceAnchor; pdf: boolean }>();
   const backButton = useRef<HTMLButtonElement>(null);
   const activeChunkRef = useRef<HTMLElement>(null);
-  const activeChunk = source && (activeAnchor.chunkLine
+  const saved = Object.keys(activeAnchor).length === 1 ? source?.reading_position : undefined;
+  const resumeChunk = saved && source?.chunks.find(row => row.id === saved.chunkId || (saved.pageNumber && row.page_number === saved.pageNumber));
+  const activeChunk = resumeChunk || source && (activeAnchor.chunkLine
     ? source.chunks.find(chunk => chunk.id === activeAnchor.chunkId)
     : findAnchoredChunk(source.chunks, activeAnchor));
   const citations = useContext(WorkbenchCitationContext);
@@ -196,7 +198,22 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   const seconds = activeAnchor.startSeconds ?? activeChunk?.start_seconds ?? null;
   const topPlayback = source && sourcePlaybackHref(source, seconds, conversationId);
   const title = entry?.title ?? t('资料原文');
-  const page = activeChunk?.page_number ?? activeAnchor.pageNumber ?? 1;
+  const page = activeChunk?.page_number ?? activeAnchor.pageNumber ?? saved?.pageNumber ?? 1;
+  const readingTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(readingTimer.current), []);
+  const onRead = (event: React.UIEvent<HTMLDivElement>) => {
+    const pane = event.currentTarget;
+    window.clearTimeout(readingTimer.current);
+    readingTimer.current = window.setTimeout(() => {
+      if (!source || !pane.clientHeight || document.hidden) return;
+      const top = pane.getBoundingClientRect().top + 16;
+      const row = Array.from(pane.querySelectorAll<HTMLElement>('[data-page], [data-graph-chunk]'))
+        .find(node => node.getBoundingClientRect().bottom > top);
+      if (!row) return;
+      const position = row.dataset.page ? { pageNumber: Number(row.dataset.page) } : { chunkId: Number(row.dataset.graphChunk) };
+      void rememberReading(projectId, source, position).catch(() => {});
+    }, 600);
+  };
 
   const header = !mobile && <>
     <header className="um-wb-pane-header um-wb-reader-back">
@@ -255,10 +272,10 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
       {pages ? t('退出原页框选') : t('原页框选')}</button>}
     {selection && source && citations?.ask && <button className="um-agent-button" onMouseDown={event => event.preventDefault()}
       onClick={() => citations.ask?.({ sourceId: source.id, updated: source.updated_at, ...selection })}>{t('选段提问')}</button>}
-    <div className="um-wb-reader-content">
+    <div className="um-wb-reader-content" onScroll={onRead}>
       {detail.isPending && <p className="um-wb-muted" role="status"><Spinner size={16} className="um-wb-spin" />{t('正在读取资料…')}</p>}
       {detail.isError && <button className="um-agent-button" onClick={() => void detail.refetch()}>{t('资料读取失败，重试')}</button>}
-      {pages && pdfPath && source ? <PageImages path={pdfPath} count={source.unit_count} page={page} />
+      {pages && pdfPath && source ? <PageImages onScroll={onRead} path={pdfPath} count={source.unit_count} page={page} />
         : preview && pdfPath && source
         ? <PdfPreview path={pdfPath} page={page} title={source.title} />
         : source && <>
@@ -315,7 +332,7 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
         {pdfPath && !!source?.chunks.length && <button className="um-agent-button" onClick={() => setTextMode(!textMode)}>
           {textMode ? t('查看原页') : t('文本定位视图')}</button>}
         {pdfPath && entry && entry.unit_count > 0 && !textMode
-          ? <PageImages path={pdfPath} count={entry.unit_count} page={page} />
+          ? <PageImages onScroll={onRead} path={pdfPath} count={entry.unit_count} page={page} />
           : entry?.source_type === 'image' && entry.file_preview_url
             ? <div className="um-wb-reader-content"><ImagePreview path={entry.file_preview_url} title={title} /></div>
             : reader}

@@ -11,15 +11,34 @@ import { normalizeApiError } from '@/lib/apiError';
 export type Material = { title: string; chunk_id?: number; offset?: number; text?: string; url?: string; truncated?: boolean; kind?: string; id?: string; version?: string; pinned?: boolean };
 export type Origin = { message: number; action: 'branch' | 'edit' | 'explain' | 'regenerate' | 'reply'; basis?: 'original' | 'latest'; excerpt?: string };
 
-export function MaterialPreview({ item }: { item: Material }) {
+export function MaterialPreview({ item, file }: { item: Material; file?: File }) {
   const [open, setOpen] = useState(false);
+  const [preview, setPreview] = useState<string>();
+  const [pdf, setPdf] = useState<string>();
+  useEffect(() => {
+    if (!open || !file?.name.toLowerCase().endsWith('.pdf')) return;
+    const url = URL.createObjectURL(file.slice(0, file.size, 'application/pdf'));
+    setPdf(url);
+    return () => { URL.revokeObjectURL(url); setPdf(undefined); };
+  }, [file, open]);
+  useEffect(() => {
+    if (!open || !item.kind || item.text !== undefined) return;
+    const controller = new AbortController();
+    const { kind, id, version, offset, chunk_id } = item;
+    void api.get<Material>('/ai/chat/references/', { params: { kind, id, version, offset, chunk_id }, signal: controller.signal })
+      .then(({ data }) => setPreview(data.text || t('没有可预览的正文。')))
+      .catch(() => { if (!controller.signal.aborted) setPreview(t('原引用已更新或暂时不可用。')); });
+    return () => { controller.abort(); setPreview(undefined); };
+  }, [open, item]);
   return <>
     <button className="max-w-44 truncate text-left" onClick={() => setOpen(true)}>{item.title}</button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent aria-describedby={undefined}>
         <DialogTitle className="break-all">{item.title}</DialogTitle>
-        {item.url ? <img className="max-h-[65dvh] object-contain" src={item.url} alt={item.title} />
-          : <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm">{item.text}</div>}
+        {pdf ? <><iframe title={item.title} className="h-[65dvh] w-full" src={pdf} />
+          <a href={pdf} target="_blank" rel="noopener noreferrer">{t('在新窗口打开 PDF')}</a></>
+          : item.url ? <img className="max-h-[65dvh] object-contain" src={item.url} alt={item.title} />
+          : <div className="max-h-[60dvh] overflow-auto whitespace-pre-wrap break-words text-sm">{item.text ?? preview ?? t('正在读取原文…')}</div>}
         {item.truncated && <small>{t('本次仅引用前 12000 字')}</small>}
       </DialogContent>
     </Dialog>
@@ -34,7 +53,7 @@ export function SentMaterials({ metadata }: { metadata?: Record<string, unknown>
   return <div className="note-mention-chips note-message-attachments">
     {[...docs, ...images.map(i => ({ title: i.alt || t('图片'), url: i.url }))].map((item, i) =>
       <span className="note-mention-chip" key={i}><MaterialPreview item={item} /></span>)}
-    {refs.map(item => <span key={item.kind + ':' + item.id} className="note-mention-chip">{item.kind} · {item.title}</span>)}
+    {refs.map(item => <span key={item.kind + ':' + item.id} className="note-mention-chip">{item.kind} · <MaterialPreview item={item} /></span>)}
   </div>;
 }
 
@@ -142,7 +161,7 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
   const panel = (busy || items.length > 0) && <div className="note-mention-chips py-2">
     {busy && <small role="status">{t('正在读取资料…')}</small>}
     {items.map((item, i) => <span className="note-mention-chip" key={i}>
-      <MaterialPreview item={item} />
+      <MaterialPreview item={item} file={originals.current.get(item)} />
       <button aria-label={t('持续引用')} aria-pressed={!!item.pinned} onClick={() =>
         update(list => list.map(x => {
           if (x !== item) return x;

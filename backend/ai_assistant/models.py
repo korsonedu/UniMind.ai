@@ -127,6 +127,7 @@ class ProjectSource(models.Model):
     error_message = models.TextField(blank=True, default='')
     is_selected = models.BooleanField(default=True)
     is_primary = models.BooleanField(default=False)
+    reading_position = models.JSONField(default=dict, blank=True, db_default={})
     summary = models.TextField(blank=True, default='')
     unit_count = models.PositiveIntegerField(default=0)
     word_count = models.PositiveIntegerField(default=0)
