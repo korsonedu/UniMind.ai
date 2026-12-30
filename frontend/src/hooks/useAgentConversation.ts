@@ -40,7 +40,7 @@ function parseThinkingStage(value: unknown): ThinkingStage | null {
 }
 
 export type TeachingMarker = {
-  source?: { sourceId: string; chunkId: number; updated: string; locator: string };
+  source?: { sourceId: string; chunkId: number; updated: string; locator: string; span?: [number, number] };
   unit: string; revision: number; block: number; title: string; module: string; transfer_title?: string;
 };
 

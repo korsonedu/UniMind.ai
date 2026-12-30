@@ -590,6 +590,18 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     setAnchor(null);
     openSidebar('project-sources');
   };
+  const syncedLesson = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (isMobile || !lesson?.source || !teachingMessage?.presenting || !query.data || syncedLesson.current === lesson.revision) return;
+    syncedLesson.current = lesson.revision;
+    const { sourceId, updated, chunkId, span } = lesson.source;
+    if (notesVisible || workspace.sidebar.visible || (sidebar.view && !sourcesVisible) ||
+        (sourcesVisible && anchor?.sourceId !== sourceId) || !selected.some(row =>
+          row.id === sourceId && Date.parse(row.updated_at) === Date.parse(updated))) return;
+    setAnchor({ sourceId, chunkId, span, blockId: lesson.block });
+    openSidebar('project-sources');
+  }, [lesson, teachingMessage?.presenting, query.data, isMobile, notesVisible, workspace.sidebar.visible, sidebar.view,
+    sourcesVisible, anchor, selected, openSidebar]);
   const resourcesOpen = chatVisible || !!sidebar.view || workspace.sidebar.visible || notesVisible;
   function locateGraphSource(source: ProjectSourceList['sources'][number], target?: SourceAnchor) {
     setGraphSource({ id: source.id, title: source.title, blockId: target?.blockId,

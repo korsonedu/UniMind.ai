@@ -306,7 +306,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
           {source && workbench && (textbook ? <button className="my-1 max-w-full truncate text-xs text-primary hover:underline"
-            onClick={() => workbench.onSelect({ sourceId: source.sourceId, chunkId: source.chunkId, blockId: lesson.block })}>
+            onClick={() => workbench.onSelect({ sourceId: source.sourceId, chunkId: source.chunkId, span: source.span, blockId: lesson.block })}>
             {t('查看原文')} · {textbook.title} {source.locator}</button>
             : workbench.projectSources && <small className="text-muted-foreground">{t('原资料已变化或不可用')}</small>)}
           {workbench && citations.length > 0 && (

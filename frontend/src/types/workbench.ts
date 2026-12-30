@@ -92,6 +92,7 @@ export type PageRegion = [number, number, number, number];
 export type SourcePassage = SourceAnchor & { updated: string };
 
 export interface SourceAnchor {
+  span?: [number, number];
   region?: PageRegion;
   sourceId: string;
   blockId?: number;

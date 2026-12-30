@@ -21,15 +21,20 @@ export function highlightExcerpt(range: Range) {
 
 export function locateExcerpt(target: HTMLElement, quote: string) {
   const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+  const start = target.textContent.indexOf(quote);
+  if (!quote || start < 0) return false;
+  const range = document.createRange();
+  let offset = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const at = node.textContent?.indexOf(quote) ?? -1;
-    if (at < 0) continue;
-    const range = document.createRange();
-    range.setStart(node, at);
-    range.setEnd(node, at + quote.length);
-    node.parentElement?.scrollIntoView({ block: 'center' });
-    highlightExcerpt(range);
-    return true;
+    const end = offset + (node.textContent?.length ?? 0);
+    if (start >= offset && start < end) range.setStart(node, start - offset);
+    if (start + quote.length <= end) {
+      range.setEnd(node, start + quote.length - offset);
+      range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+      highlightExcerpt(range);
+      return true;
+    }
+    offset = end;
   }
   return false;
 }

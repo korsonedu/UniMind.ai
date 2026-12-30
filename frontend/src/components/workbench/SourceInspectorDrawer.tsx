@@ -258,7 +258,8 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
             const notesStart = chunk.anchor_type === 'slide' ? chunk.content.search(/(?:^|\n)\[讲者备注\] /) : -1;
             const content = notesStart < 0 ? chunk.content : chunk.content.slice(0, notesStart);
             const notes = notesStart < 0 ? '' : chunk.content.slice(notesStart).replace(/^\s*\[讲者备注\] /, '');
-            const quote = selected ? activeAnchor.quote : undefined;
+            const span = selected && activeAnchor.span;
+            const quote = span ? Array.from(chunk.content).slice(span[0], span[0] + span[1]).join('') : selected ? activeAnchor.quote : undefined;
             const citedLine = selected ? activeAnchor.chunkLine : undefined;
             const lines = citedLine ? content.split('\n') : [];
             return <article key={chunk.id} className="um-wb-chunk" data-graph-chunk={chunk.id} data-source-id={activeAnchor.sourceId}
