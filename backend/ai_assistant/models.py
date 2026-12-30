@@ -126,7 +126,7 @@ class ProjectSource(models.Model):
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
     error_message = models.TextField(blank=True, default='')
     is_selected = models.BooleanField(default=True)
-    is_primary = models.BooleanField(default=False)
+    is_primary = models.BooleanField(default=False, db_default=False)
     reading_position = models.JSONField(default=dict, blank=True, db_default={})
     summary = models.TextField(blank=True, default='')
     unit_count = models.PositiveIntegerField(default=0)

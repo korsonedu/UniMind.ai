@@ -254,7 +254,7 @@ class ExamQuestionResult(models.Model):
     error_type = models.CharField(max_length=32, blank=True, default='')
     error_metadata = models.JSONField(default=dict, blank=True)
     question_snapshot = models.JSONField(default=dict, blank=True)
-    answer_manifest = models.JSONField(default=list, blank=True, editable=False)
+    answer_manifest = models.JSONField(default=list, db_default=[], blank=True, editable=False)
     mastery_knowledge_point_ids = models.JSONField(null=True, blank=True, editable=False)
     attempts = models.PositiveIntegerField(default=0)
     graded_at = models.DateTimeField(null=True, blank=True)

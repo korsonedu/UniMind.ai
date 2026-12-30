@@ -39,7 +39,7 @@ class Note(models.Model):
     content = models.TextField(blank=True, default='')
     tags = models.ManyToManyField(Tag, blank=True, related_name='notes')
     is_favorite = models.BooleanField(default=False)
-    exclude_from_ai = models.BooleanField(default=False)
+    exclude_from_ai = models.BooleanField(default=False, db_default=False)
     version = models.PositiveIntegerField(default=1)
     deleted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
