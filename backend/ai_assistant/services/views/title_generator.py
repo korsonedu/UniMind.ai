@@ -199,8 +199,12 @@ def sync_generate_title(conversation_id, user_id, bot_id, *, expected_title='', 
                 return None
             with transaction.atomic():
                 current = conversation.filter(title=expected_title).select_for_update().first()
-                if not current or (expected_title and not current.auto_title):
+                if not current:
                     return None
+                # Pre-upgrade jobs have no auto_title flag. A rename invalidates the claim.
+                if expected_title and not current.auto_title and pending_job is None:
+                    if current.previous_titles or expected_title != _fallback_title(user_msg):
+                        return None
                 if _authorized_title_inputs(messages, user_msg, assistant_msg, lock_transcripts=True) != source_snapshot:
                     return None
                 updated = conversation.filter(title=expected_title).update(title=title, previous_titles=current.titles_before(title))
