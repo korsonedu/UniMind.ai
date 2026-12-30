@@ -155,7 +155,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     });
   };
   const afterPractice = (examId: number, taskId?: string) => {
-    if (chat.loading || openingProject || !chat.bot || sidebar.visible || document.hidden) return;
+    const pane = chat.scrollRef.current;
+    if (chat.loading || openingProject || !chat.bot || sidebar.visible || document.hidden || chat.input.trim()
+        || chat.readingBranch.current || pane?.querySelector('[data-board-review]') ||
+        (pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight > 96)) return;
     if (project?.status === 'paused' || project?.status === 'completed') return;
     if (taskId && !tasks.some(task => task.id === taskId && task.is_current !== false && task.status !== 'unavailable')) return;
     chat.followNextReply();

@@ -92,6 +92,12 @@ class SubmitExamView(APIView):
                         return Response(prior.response, status=202)
                 if task and task.exam_id:
                     return Response({'error': '学习任务已经提交。'}, status=409)
+            positions = []
+            if prepared:
+                # Check the full card above, then grade only attempted questions.
+                positions = [i for i, row in enumerate(questions_data, 1) if (row.get('answer') or '').strip()]
+                questions_data = [questions_data[i - 1] for i in positions]
+                questions = {int(row['question_id']): questions[int(row['question_id'])] for row in questions_data}
             if questions is None:
                 questions = validate_exam_answers(request.user, questions_data, request=request, lock=ulr_enabled())
             from ai_assistant.services.language import request_language
@@ -134,6 +140,7 @@ class SubmitExamView(APIView):
             ExamQuestionResult.objects.bulk_create(results)
             response = {'status': 'processing', 'exam_id': exam.id, 'total_questions': len(questions_data)}
             if prepared:
+                response['practice_positions'] = positions
                 prepared.answers_hash = answers_hash
                 prepared.response = response
                 prepared.save(update_fields=['answers_hash', 'response'])
@@ -186,8 +193,9 @@ class ExamSubmissionView(APIView):
         saved = submission.response if isinstance(submission.response, dict) else {}
         exam = get_object_or_404(QuizExam, user=request.user, pk=saved.get('exam_id'))
         task = getattr(exam, 'learning_task', None)
+        positions = saved.get('practice_positions')
         return Response({'exam_id': exam.pk, **({'assistance': task.assistance} if task else {}), 'answers': [
-            {'position': item.position, 'answer': item.user_answer}
+            {'position': positions[item.position - 1] if positions else item.position, 'answer': item.user_answer}
             for item in exam.results.order_by('position', 'id')
         ]})
 

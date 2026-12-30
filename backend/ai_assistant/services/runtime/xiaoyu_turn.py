@@ -368,6 +368,7 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                         for card in cards:
                             if card['type'] == 'practice_quiz':
                                 prepare_practice_card(reservation, questions, current_questions, card['payload'])
+                                card['payload']['allow_partial'] = True
                 if ulr and artifacts:
                     artifacts.commit(user, conversation_id)
                 if ulr and project_change:

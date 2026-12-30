@@ -44,8 +44,10 @@ def validate_practice_card(user, binding, answers, request):
     if not source or source.response.get('engine') != 'ulr' or source.response.get('deleted'):
         raise ValidationError('原练习卡已失效，请重新准备。')
     question_ids = binding['question_ids']
-    if [int(row['question_id']) for row in answers] != question_ids or any(not (row.get('answer') or '').strip() for row in answers):
-        raise ValidationError('请按原练习卡提交全部题目的答案。')
+    if [int(row['question_id']) for row in answers] != question_ids:
+        raise ValidationError('请按原练习卡的题目顺序提交。')
+    if not any((row.get('answer') or '').strip() for row in answers):
+        raise ValidationError('请至少回答一道题。')
     questions = validate_exam_answers(user, answers, request=request, lock=True)
     points = binding.get('question_points')
     if points is None:
