@@ -25,7 +25,7 @@ def quiz_metrics(start, end):
             'day', 'user__workspace_learner__workspace_id').annotate(n=Count('pk')):
         metrics[day, bool(org)]['papers'] += count
     answers = ExamQuestionResult.objects.filter(exam__created_at__date__range=(start, end)).exclude(
-        user_answer__regex=r'^\s*$')
+        user_answer__regex=r'^\s*$', answer_manifest=[])
     for row in answers.annotate(day=TruncDate('exam__created_at')).order_by().values(
             'day', 'exam__user__workspace_learner__workspace_id').annotate(
             answered=Count('pk'), pending=Count('pk', filter=Q(status='pending')),
@@ -51,7 +51,7 @@ def learning_metrics(start, end):
         cohort[timezone.localdate(joined)].append(pk)
     sources = [
         (QuizExam.objects.filter(pk__in=ExamQuestionResult.objects.filter(status='graded').exclude(
-            user_answer__regex=r'^\s*$').values('exam_id')), 'created_at'),
+            user_answer__regex=r'^\s*$', answer_manifest=[]).values('exam_id')), 'created_at'),
         (ProjectQuestionExamAttempt.objects.filter(answered_count__gt=0), 'created_at'),
         (AnalyticsEvent.objects.filter(Q(event_type='personal_practice', properties__answered__gt=0)
             | Q(event_type='diagnostic_complete', properties__total_questions__gt=0)), 'created_at'),

@@ -13,7 +13,7 @@ from ai_assistant.services.decision import public_methods
 from ai_assistant.services.state.sdtm import method_history
 from ai_assistant.services.facts import learning_diagnostics
 from ai_assistant.services.facts.learning_tasks import (
-    _hash, task_label_source, task_question_hash, task_result_snapshot, task_states,
+    task_answer_hash, task_label_source, task_question_hash, task_result_snapshot, task_states,
 )
 from ai_assistant.services.facts.teaching_sidecar import (
     method_assignment, overlapping_public_use, validate_strategy_use, verified_strategy_reply,
@@ -77,7 +77,7 @@ def _private_outcome(row, use, source_available, reply, completed, excluded):
         return None
     expected = {'task_id': str(task.pk), 'result_id': result.pk, 'assistance': task.assistance,
                 'score': result.score, 'max_score': result.max_score, 'label_source': task_label_source(task, result),
-                'question_hash': task_question_hash(question), 'answer_hash': _hash(result.user_answer.strip())}
+                'question_hash': task_question_hash(question), 'answer_hash': task_answer_hash(result)}
     outcome = 'success' if result.max_score > 0 and result.score / result.max_score >= .6 else 'failure'
     if (any(saved.get(key) != value or event.content.get(key) != value for key, value in expected.items())
             or event.content.get('outcome') != outcome):

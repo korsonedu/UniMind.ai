@@ -1,8 +1,12 @@
 import hashlib
 import json
 import logging
+from pathlib import Path
+from urllib.parse import quote
 
 from django.db import transaction
+from django.core.files.storage import default_storage
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.response import Response
@@ -12,7 +16,7 @@ from rest_framework.views import APIView
 from ai_assistant.services.ulr_config import ulr_enabled
 from core.analytics import record_event
 from quizzes.ai_workflow import exam_answer_question_ids, validate_exam_answers
-from quizzes.models import ExamQuestionResult, PracticeReview, PracticeSubmission, QuizExam
+from quizzes.models import ExamAnswerFiles, ExamQuestionResult, PracticeReview, PracticeSubmission, QuizExam
 from quizzes.services.exam_grading_state import can_resume_grading, exam_submission_complete, lock_grading_for_recovery
 from quizzes.services.practice_results import (
     exam_history_items,
@@ -47,22 +51,30 @@ class SubmitExamView(APIView):
                 raise serializers.ValidationError('学习任务必须提供原始提交编号。')
             from ai_assistant.models import ProjectLearningTask
             requested_task = get_object_or_404(ProjectLearningTask, pk=task_id, project__user=request.user)
+        from ai_assistant.services.facts.task_answers import answer_storage
+        uploads = [(kind, file) for kind, files in request.FILES.lists() for file in files]
+        manifest = []
         if requested_task and requested_task.definition:
             from ai_assistant.services.learning_tasks import personal_answers
-            questions_data = personal_answers(questions_data)
+            if uploads:
+                questions_data = [{'question_id': 0, 'answer': request.data.get('answer', '')}]
+            questions_data, manifest = personal_answers(questions_data, requested_task.definition, uploads)
+        elif uploads:
+            raise serializers.ValidationError('仅开放任务支持附件作答。')
         elif submission_id:
             # A saved receipt depends on the original answers, not the current question bank.
             exam_answer_question_ids(questions_data)
         else:
             questions = validate_exam_answers(request.user, questions_data, request=request)
         answers_hash = hashlib.sha256(json.dumps({
+            **({'attachments': manifest} if manifest else {}),
             'kind': 'exam', 'answers': sorted([
                 {'question_id': int(item['question_id']), 'answer': item.get('answer') or ''}
                 for item in questions_data
             ], key=lambda item: item['question_id']),
         }, sort_keys=True).encode()).hexdigest()
 
-        with transaction.atomic():
+        with answer_storage(uploads) as staged, transaction.atomic():
             task = None
             prepared = None
             if submission_id:
@@ -72,6 +84,8 @@ class SubmitExamView(APIView):
                 if task_id:
                     task, questions = validate_task_submission(request.user, task_id, submission_id,
                                                                questions_data, assistance, request=request)
+                    if task.definition != requested_task.definition:
+                        raise serializers.ValidationError('任务要求发生变化，请重新打开任务。')
                 elif ProjectLearningTask.objects.filter(pk=submission_id).exists():
                     raise serializers.ValidationError('请从原学习任务提交。')
                 prior = PracticeSubmission.objects.filter(session_id=submission_id).first()
@@ -131,6 +145,7 @@ class SubmitExamView(APIView):
                     question=question if question.pk else None,
                     position=position,
                     user_answer=item.get('answer') or '',
+                    answer_manifest=manifest,
                     score=0,
                     max_score=question.get_max_score(),
                     status='pending',
@@ -138,6 +153,10 @@ class SubmitExamView(APIView):
                     mastery_knowledge_point_ids=points.get(question.pk, []),
                 ))
             ExamQuestionResult.objects.bulk_create(results)
+            if uploads:
+                staged.result = results[0]
+                staged.save(force_insert=True)
+                transaction.on_commit(staged.files.clear)
             response = {'status': 'processing', 'exam_id': exam.id, 'total_questions': len(questions_data)}
             if prepared:
                 response['practice_positions'] = positions
@@ -184,6 +203,25 @@ class ExamDetailView(APIView):
                         item['misconception_label'] = label.strip()
                         break
         return Response(payload)
+
+
+class ExamAnswerFileView(APIView):
+    permission_classes = [IsMember]
+
+    def get(self, request, pk, index):
+        submission = get_object_or_404(ExamAnswerFiles.objects.select_related('result'), result__exam_id=pk,
+            result__exam__user=request.user, result__exam__learning_task__project__user=request.user)
+        if index >= len(submission.files):
+            raise Http404
+        entry = submission.result.answer_manifest[index]
+        response = FileResponse(default_storage.open(submission.files[index], 'rb'), as_attachment=True, filename=entry['name'])
+        if entry['kind'] == 'document':
+            response['Content-Type'] = 'application/octet-stream'
+        elif entry['kind'] == 'audio' and Path(entry['name']).suffix.lower() in ('.webm', '.mp4'):
+            response['Content-Type'] = 'audio/' + Path(entry['name']).suffix[1:].lower()
+        response['X-Answer-Name'] = quote(entry['name'], safe='')
+        response['Cache-Control'] = 'private, no-store'
+        return response
 
 
 class ExamSubmissionView(APIView):

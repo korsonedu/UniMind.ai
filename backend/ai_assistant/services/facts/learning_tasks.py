@@ -18,7 +18,7 @@ from users.feature_access import has_learning_feature
 from ai_assistant.services.facts.learning_receipts import message_receipts
 from ai_assistant.services.facts.learning_task_evidence import (
     _current_user, _hash, _personal_snapshot, assessment_snapshot, personal_question,
-    task_label_source, task_prompt_hash, task_question_hash, task_result_snapshot, validate_task_question,
+    task_answer_hash, task_label_source, task_prompt_hash, task_question_hash, task_result_snapshot, validate_task_question,
 )
 from ai_assistant.services.runtime.ulr_config import ulr_enabled
 
@@ -57,7 +57,8 @@ def available_project_tasks(project):
 
 class DefinitionInput(serializers.Serializer):
     prompt = serializers.CharField(min_length=5, max_length=8000)
-    response_type = serializers.ChoiceField(choices=['objective', 'explanation', 'calculation', 'reasoning', 'case', 'code'])
+    response_type = serializers.ChoiceField(choices=['objective', 'explanation', 'calculation', 'reasoning', 'case', 'code', 'performance'])
+    submission = serializers.DictField(required=False, allow_empty=False)
     options = serializers.DictField(child=serializers.CharField(max_length=2000), required=False)
     criteria = serializers.ListField(child=serializers.CharField(max_length=500), min_length=1, max_length=8)
     reference_answer = serializers.CharField(max_length=8000, required=False, allow_blank=True, default='')
@@ -65,7 +66,14 @@ class DefinitionInput(serializers.Serializer):
     sources = serializers.ListField(child=serializers.CharField(max_length=60), max_length=10, default=list)
 
     def validate(self, data):
+        if 'submission' in data:
+            from .task_answers import validate_requirements
+            validate_requirements(data['submission'])
+        if data['response_type'] == 'performance' and data.get('submission', {}).keys() <= {'text'}:
+            raise ValidationError('实践展示需要提交可评阅的作品或录制材料，请在 submission 指定。')
         if data['response_type'] == 'objective':
+            if data.get('submission'):
+                raise ValidationError('选择题请直接选择答案。')
             options = normalize_options(data.get('options'))
             answer = normalize_objective_answer(data['reference_answer'], options)
             if sum(bool(value) for value in options.values()) < 2 or not options.get(answer):
@@ -182,13 +190,14 @@ def create_task(project, arguments, *, prepare=False, pending_message_id=None):
     return task
 
 
-def personal_answers(answers):
+def personal_answers(answers, definition, uploads):
     if not isinstance(answers, list) or len(answers) != 1 or not isinstance(answers[0], dict) or type(answers[0].get('question_id')) is not int or answers[0]['question_id'] != 0:
         raise ValidationError('开放任务需要提交唯一的原任务答案。')
-    answer = serializers.CharField(max_length=20000, trim_whitespace=False).run_validation(answers[0].get('answer'))
-    if not answer.strip():
-        raise ValidationError('请先提交实际成果。')
-    return [{'question_id': 0, 'answer': answer}]
+    from .task_answers import check_submission
+
+    answer = serializers.CharField(max_length=20000, trim_whitespace=False, allow_blank=True).run_validation(
+        answers[0].get('answer', ''))
+    return [{'question_id': 0, 'answer': answer}], check_submission(definition, answer, uploads)
 
 
 def validate_task_submission(user, task_id, submission_id, questions_data, assistance, *, request):
@@ -218,7 +227,6 @@ def validate_task_submission(user, task_id, submission_id, questions_data, assis
     if task.exam_id:
         return task, None
     if task.definition:
-        personal_answers(questions_data)
         if task.question_snapshot != {'0': _personal_snapshot(task)}:
             raise ValidationError('任务评价标准已变化，请重新安排任务。')
         return task, {0: personal_question(task.definition)}
@@ -250,7 +258,7 @@ def sync_task_result(result, *, corrected=False):
         'score': result.score, 'max_score': result.max_score,
         'label_source': label_source, 'algorithm': 'bep-0.1',
         'question_hash': task_question_hash(snapshot),
-        'answer_hash': _hash(result.user_answer.strip()),
+        'answer_hash': task_answer_hash(result),
     }
     event, created = ProjectLearningEvent.objects.get_or_create(
         request_key=hashlib.sha256(f'exam_result:{result.pk}'.encode()).hexdigest(),
@@ -291,11 +299,13 @@ def task_data(task, *, sync_results=False, scope=None):
     label_source = _summary_label(task)
     if summary:
         summary['label_source'] = label_source
+    from .task_answers import answer_controls
     questions = []
     for pk in ([0] if task.definition else task.question_ids) if available else []:
         snapshot = task.question_snapshot[str(pk)]
         questions.append({'id': pk, **{key: snapshot[key] for key in
-            ('q_type', 'subjective_type', 'options', 'difficulty_level')}, 'text': snapshot['text']})
+            ('q_type', 'subjective_type', 'options', 'difficulty_level')}, 'text': snapshot['text'],
+            **({'controls': answer_controls(task.definition)} if task.definition and snapshot['q_type'] != 'objective' else {})})
     due = UserQuestionStatus.objects.filter(user_id=task.project.user_id, question_id__in=task.question_ids,
         reps__gt=0).order_by('next_review_at').values_list('next_review_at', flat=True).first() if exam and authorized and not task.definition else None
     status = ('processing' if exam.status in ('pending', 'grading') else exam.status) if exam else 'ready'

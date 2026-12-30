@@ -191,6 +191,7 @@ def question_result_payload(result: ExamQuestionResult) -> dict:
         'subjective_type': _snapshot_value(snapshot, question, 'subjective_type'),
         'options': _options_list(_snapshot_value(snapshot, question, 'options')),
         'user_answer': result.user_answer or '',
+        **({'answer_files': [entry['kind'] for entry in result.answer_manifest]} if result.answer_manifest else {}),
         'correct_answer': _snapshot_value(snapshot, question, 'correct_answer') if result.status == 'graded' else '',
         'analysis': _saved_result_analysis(snapshot, result.analysis) if result.status == 'graded' else '',
         'response_type': snapshot.get('response_type', ''),

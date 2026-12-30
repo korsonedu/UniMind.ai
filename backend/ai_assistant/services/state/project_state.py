@@ -78,7 +78,7 @@ def stage_verification(tasks):
         stage = task['stage_id']
         questions = task['payload']['questions']
         keys = frozenset(task_prompt_hash(q) for q in questions if q.get('text'))
-        if not keys or len(results) != len(questions) or any(not item.user_answer.strip() for item in results):
+        if not keys or len(results) != len(questions) or any(not item.user_answer.strip() and not item.answer_manifest for item in results):
             continue
         previous[task['id']] = max(item.graded_at for item in results)
         if (row.exam.mastery_assistance or task['assistance']) != 'independent':

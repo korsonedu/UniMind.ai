@@ -3022,7 +3022,7 @@ def test_ulr_project_task_is_committed_only_with_the_answer(auth_client, user, s
     ProjectLearning.objects.create(project=project, planning_enabled=True)
     conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
     args = {'action': 'create', 'purpose': 'diagnostic', 'stage_id': '', 'title': '折现率起点小测', 'instructions': '先独立作答。',
-            'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'criteria': ['说明要求回报']}}
+            'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'submission': {'text': 1}, 'criteria': ['说明要求回报']}}
     body = {'bot_id': bot.pk, 'conversation_id': str(conversation.conversation_id), 'request_id': str(uuid4()),
             'message': '请给这个项目准备一个折现率起点小测任务。'}
     reject = True
@@ -3118,7 +3118,7 @@ def test_ulr_creates_a_recheck_after_reviewing_a_completed_stage_task(auth_clien
 
     create = {'action': 'create', 'purpose': 'recheck', 'source_task_id': str(task.pk), 'stage_id': 'reserve',
         'title': '准备金补救题', 'instructions': '先算准备金，再计算可贷金额。', 'definition': {
-            'prompt': '存款新增 200 元，准备金率是 20%，银行可贷出多少？', 'response_type': 'calculation',
+            'prompt': '存款新增 200 元，准备金率是 20%，银行可贷出多少？', 'response_type': 'calculation', 'submission': {'text': 1},
             'criteria': ['算出准备金和可贷金额'], 'reference_answer': '160 元。'}}
 
     def tool_call(name, call_id, arguments):
@@ -3252,7 +3252,7 @@ def test_ulr_strategy_receipt_binds_the_trial_from_the_completed_attempt(auth_cl
                 binding = {'strategy_use_id': receipts[0]['use_id']}
             return call('manage_learning_tasks', {'action': 'create', 'stage_id': 'topic', 'title': '折现率练习',
                 'instructions': '先独立作答。', **binding, 'definition': {
-                    'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'criteria': ['说明要求回报']}})
+                    'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'submission': {'text': 1}, 'criteria': ['说明要求回报']}})
         assert receipt['phase'] == 'prepared' and not project.learning_tasks.exists()
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '先理解要求回报，再打开学习任务。'}}]}
 

@@ -625,7 +625,7 @@ class QuestionGenerator:
         subjective_type: str = '主观题',
         language: str = 'zh-CN',
         *,
-        ulr: bool = False,
+        ulr: bool = False, answer_materials=(),
     ) -> Dict[str, Any]:
         from quizzes.services.ai_task_service import QuizAITaskService
 
@@ -639,7 +639,7 @@ class QuestionGenerator:
             grading_points=grading_points,
             rubric=rubric,
             options=options,
-            subjective_type=subjective_type, language=language, ulr=ulr,
+            subjective_type=subjective_type, language=language, ulr=ulr, answer_materials=answer_materials,
         )
 
     def parse_questions_from_text(self, raw_text: str) -> List[Dict[str, Any]]:

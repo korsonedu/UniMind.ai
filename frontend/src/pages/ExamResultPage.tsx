@@ -11,6 +11,7 @@ import { formatApiErrorToast } from '@/lib/apiError';
 import { queryKeys } from '@/lib/queryKeys';
 import { processMathContent } from '@/lib/utils';
 import { PageWrapper } from '@/components/PageWrapper';
+import { SubmittedFiles, type AnswerFile } from '@/components/TaskAnswerFiles';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { EmptyState } from '@/components/EmptyState';
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +32,7 @@ interface ExamResultItem {
   subjective_type: string;
   options: string[];
   user_answer: string;
+  answer_files?: AnswerFile['kind'][];
   correct_answer: string;
   analysis: string;
   feedback: string;
@@ -349,7 +351,8 @@ export const ExamResultPage = () => {
                           <>
                             <div className="um-exam-result-answer">
                               <span>{t('你的答案')}</span>
-                              <MarkdownContent content={processMathContent(item.user_answer || t('（未作答）'))} />
+                              {item.answer_files && <SubmittedFiles examId={examId} kinds={item.answer_files} />}
+                              {(item.user_answer || !item.answer_files) && <MarkdownContent content={processMathContent(item.user_answer || t('（未作答）'))} />}
                             </div>
                             <div className="um-exam-result-answer is-reference">
                               <span>{t('参考答案')}</span>

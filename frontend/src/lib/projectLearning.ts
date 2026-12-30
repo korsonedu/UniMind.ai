@@ -83,7 +83,7 @@ export interface LearningTask {
   is_current?: boolean; stage_id: string;
   id: string; title: string; instructions: string; node_id: string; version_id: number | null;
   purpose?: 'diagnostic' | 'practice' | 'recheck'; source_task_id?: string | null;
-  response_type?: 'objective' | 'explanation' | 'calculation' | 'reasoning' | 'case' | 'code'; criteria?: string[]; sources?: string[];
+  response_type?: 'objective' | 'explanation' | 'calculation' | 'reasoning' | 'case' | 'code' | 'performance'; criteria?: string[]; sources?: string[];
   status: 'ready' | 'processing' | 'completed' | 'partial' | 'failed' | 'unavailable';
   exam_id: number | null; assistance: string; review_due_at: string | null;
   summary: { total_score: number; max_score: number; graded_count: number; total_questions: number; label_source?: string } | null;

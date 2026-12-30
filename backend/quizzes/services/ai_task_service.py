@@ -151,7 +151,7 @@ class QuizAITaskService:
         subjective_type: str = '主观题',
         language: str = 'zh-CN',
         *,
-        ulr: bool = False,
+        ulr: bool = False, answer_materials=(),
     ) -> Dict[str, Any]:
         max_score = float(max_score or 0)
 
@@ -185,14 +185,14 @@ class QuizAITaskService:
             max_score=max_score,
             grading_points=cls._resolve_grading_points(ai, grading_points, rubric, normalized_subjective_type),
             correct_answer=correct_answer or '无',
-            user_answer=user_answer or '（空白）',
+            user_answer=user_answer or ('见所附作答材料' if answer_materials else '（空白）'),
         )
 
         if language == 'en':
             prompt += "\n\n" + (Path(settings.BASE_DIR) / 'prompts/quizzes/grading_language.txt').read_text()
-        if ulr or ulr_enabled():
+        if answer_materials or ulr or ulr_enabled():
             from ai_assistant.services.ulr_grading import grade_submission
-            parsed = grade_submission(prompt, max_score)
+            parsed = grade_submission(prompt, max_score, materials=answer_materials)
         else:
             parsed = ai.structured_output(
                 system_prompt="",

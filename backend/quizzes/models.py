@@ -254,6 +254,7 @@ class ExamQuestionResult(models.Model):
     error_type = models.CharField(max_length=32, blank=True, default='')
     error_metadata = models.JSONField(default=dict, blank=True)
     question_snapshot = models.JSONField(default=dict, blank=True)
+    answer_manifest = models.JSONField(default=list, blank=True, editable=False)
     mastery_knowledge_point_ids = models.JSONField(null=True, blank=True, editable=False)
     attempts = models.PositiveIntegerField(default=0)
     graded_at = models.DateTimeField(null=True, blank=True)
@@ -278,6 +279,21 @@ class PracticeReview(models.Model):
 
     class Meta:
         verbose_name = verbose_name_plural = '随堂练习复核'
+
+
+class ExamAnswerFiles(models.Model):
+    # Keep private storage keys out of history, analytics and ordinary result queries.
+    result = models.OneToOneField(ExamQuestionResult, primary_key=True, on_delete=models.CASCADE, related_name='file_submission')
+    files = models.JSONField(editable=False)
+
+
+def _delete_answer_files(sender, instance, using, **kwargs):
+    from django.db import transaction
+    from ai_assistant.services.facts.task_answers import delete_files
+    transaction.on_commit(lambda: delete_files(instance.files), using=using, robust=True)
+
+
+models.signals.post_delete.connect(_delete_answer_files, sender=ExamAnswerFiles)
 
 
 class MisconceptionMirrorAttempt(models.Model):

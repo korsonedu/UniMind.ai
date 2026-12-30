@@ -168,7 +168,8 @@ class SecurityHeadersMiddleware:
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data: https:; "
+            "img-src 'self' data: blob: https:; "
+            "media-src 'self' blob:; "
             "font-src 'self' data:; "
             "connect-src 'self' https: wss:; "
             f"{frame_src}"
@@ -176,7 +177,7 @@ class SecurityHeadersMiddleware:
         )
         response["X-Content-Type-Options"] = "nosniff"
         response.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
         return response
 
 

@@ -394,6 +394,8 @@ def tool_operation(executor, name, arguments, *, prepare_change=False, project_t
             return data
         if arguments.get('action') != 'create':
             raise ValidationError('不支持的任务操作。')
+        if isinstance(arguments.get('definition'), dict) and 'submission' not in arguments['definition']:
+            raise ValidationError('请在 definition.submission 明确本题必交的成果类型和数量，再创建任务。')
         with transaction.atomic():
             state = ProjectLearning.objects.select_for_update().get(project=project)
             assert_learning_turn(project, message)

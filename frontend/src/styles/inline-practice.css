@@ -22,6 +22,9 @@
 .um-inline-practice-options button[aria-pressed="true"] { background: var(--um-color-selected); box-shadow: inset 0 0 0 1px var(--um-color-accent); }
 .um-inline-practice-options button:disabled { cursor: default; }
 .um-inline-practice-input { display: block; width: 100%; min-height: 112px; margin-top: 12px; resize: vertical; border: 0; border-radius: 10px; background: var(--um-color-context); padding: 12px; color: var(--um-color-text); font: inherit; line-height: 1.65; }
+.um-inline-practice-picker { position: relative; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; margin-top: 6px; color: var(--um-color-accent); background: var(--um-color-context); border-radius: 10px; }
+.um-inline-practice-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.um-inline-practice-picker:focus-within { outline: 2px solid var(--um-color-focus); }
 .um-inline-practice-input:disabled { opacity: .8; }
 .um-inline-practice-notes { margin-top: 20px; }
 .um-inline-practice-notes summary { width: fit-content; cursor: pointer; color: var(--um-color-text-muted); font-size: 12px; }

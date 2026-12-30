@@ -8,7 +8,7 @@ import { MarkdownContent } from '@/components/MarkdownContent';
 import { WorkspaceActiveContext } from './WorkspaceContext';
 import { PracticeQuizCard } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 
-const responseTypes = { objective: '选择题', explanation: '解释', calculation: '计算过程', reasoning: '推理', case: '案例分析', code: '代码文本' };
+const responseTypes = { objective: '选择题', explanation: '解释', calculation: '计算过程', reasoning: '推理', case: '案例分析', code: '代码文本', performance: '实践展示' };
 
 export function LearningTaskDetail({ project, task, tasks, onStudy, onSelect, refresh, needsRepair, remedialTask, active }: { active: boolean; needsRepair: boolean; remedialTask?: LearningTask; project: ProjectLearning; task: LearningTask; tasks: LearningTask[]; onStudy: LearningStudyRequest; onSelect: (id: string) => void; refresh: () => void }) {
   useLocale();
@@ -17,7 +17,7 @@ export function LearningTaskDetail({ project, task, tasks, onStudy, onSelect, re
   const canAnswer = project.status === 'active' || (project.status === 'preparing' && task.purpose === 'diagnostic');
   const canShowQuiz = task.status !== 'unavailable' && (!!task.exam_id || (task.is_current !== false && canAnswer));
   return <WorkspaceActiveContext.Provider value={workspaceActive && active}><article className="um-learning-task-detail" aria-label={t('学习任务：{0}', { 0: task.title })}><h4>{task.title}</h4>{task.status === 'unavailable' || (task.is_current === false && !task.exam_id) ? <p>{t('这项任务已停止使用，已有作答继续保留。请从当前学习安排接续。')}</p> : <MarkdownContent content={task.instructions} />}
-      {task.status !== 'unavailable' && (task.is_current !== false || !!task.exam_id) && !!task.criteria?.length && <div className="um-learning-task-criteria"><h5>{t('评价标准')}{task.response_type && ` · ${responseTypes[task.response_type]}`}</h5><ol>{task.criteria.map((criterion, index) => <li key={index}><MarkdownContent content={criterion} /></li>)}</ol></div>}
+      {task.status !== 'unavailable' && (task.is_current !== false || !!task.exam_id) && !!task.criteria?.length && <div className="um-learning-task-criteria"><h5>{t('评价标准')}{task.response_type && ` · ${t(responseTypes[task.response_type])}`}</h5><ol>{task.criteria.map((criterion, index) => <li key={index}><MarkdownContent content={criterion} /></li>)}</ol></div>}
       {task.source_task_id && <button className="um-learning-text-button" disabled={!tasks.some(item => item.id === task.source_task_id)} onClick={() => onSelect(task.source_task_id!)}>{t('回看关联任务')}</button>}
       {task.status !== 'unavailable' && task.is_current !== false && !task.exam_id && !canAnswer && <p>{t('恢复学习后可以继续作答。')}</p>}
       {canShowQuiz && <PracticeQuizCard key={`${userId}:${task.id}`} payload={{ ...task.payload, learning_task_id: task.id, assistance: task.assistance, project_id: project.project_id, conversation_id: project.conversation_id || undefined, response_type: task.response_type, label_source: task.summary?.label_source }} onResult={refresh} />}

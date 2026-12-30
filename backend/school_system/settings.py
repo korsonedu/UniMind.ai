@@ -225,7 +225,7 @@ CORS_ALLOW_HEADERS = (
     'x-unimind-llm-mode', 'x-unimind-llm-api-key', 'x-unimind-llm-base-url', 'x-unimind-llm-model',
 )
 CORS_ALLOW_CREDENTIALS = _get_bool("CORS_ALLOW_CREDENTIALS", default=True)
-CORS_EXPOSE_HEADERS = ["X-UniMind-Compute-Source"]
+CORS_EXPOSE_HEADERS = ["X-UniMind-Compute-Source", "X-Answer-Name"]
 CSRF_TRUSTED_ORIGINS = _get_list("CSRF_TRUSTED_ORIGINS", [
     "http://localhost:5173", "http://127.0.0.1:5173",
 ] if DEBUG and not IS_PROD else [])

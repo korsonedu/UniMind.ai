@@ -8,6 +8,7 @@ import api from '@/lib/api';
 import { formatApiErrorToast } from '@/lib/apiError';
 import { normalizeOptions, processMathContent } from '@/lib/utils';
 import { queryKeys } from '@/lib/queryKeys';
+import { answerReady, TaskAnswerFiles, SubmittedFiles, type AnswerControl, type AnswerFile } from '@/components/TaskAnswerFiles';
 import { AnswerAssistance } from '@/components/AnswerAssistance';
 import { MarkdownContent } from '@/components/MarkdownContent';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -24,6 +25,7 @@ export interface PracticeQuestion {
   q_type: string;
   options: string[] | Record<string, string>;
   kp_name?: string;
+  controls?: AnswerControl[];
 }
 
 export interface PracticePayload {
@@ -35,7 +37,7 @@ export interface PracticePayload {
   assistance?: string;
   project_id?: number;
   conversation_id?: string;
-  response_type?: 'objective' | 'explanation' | 'calculation' | 'reasoning' | 'case' | 'code';
+  response_type?: 'objective' | 'explanation' | 'calculation' | 'reasoning' | 'case' | 'code' | 'performance';
   label_source?: string;
 }
 
@@ -60,7 +62,7 @@ export interface PracticeResult {
   label_source?: string;
   results: { position: number; status: string; score: number; max_score: number;
     review?: { reviewed: boolean; reason: string; original_score: number; original_feedback: string };
-    question_id?: number | null; question_text?: string; user_answer?: string; misconception_label?: string;
+    question_id?: number | null; question_text?: string; user_answer?: string; answer_files?: AnswerFile['kind'][]; misconception_label?: string;
     is_correct: boolean; label_source?: string; correct_answer: string; feedback: string; analysis: string }[];
 }
 
@@ -92,11 +94,11 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   const index = Math.max(0, Math.min(draft.index, questions.length - 1));
   const position = index + 1;
   const question = questions[index];
-  const answered = questions.filter(item => draft.answers[item.id]?.trim());
-  const answeredCount = answered.length;
+  const [files, setFiles] = useState<AnswerFile[]>([]);
+  const [preparing, setPreparing] = useState(false);
   const ordinary = payload.allow_partial && !payload.learning_task_id;
-  const partial = ordinary && answeredCount < questions.length;
-  const canSubmit = ordinary ? answeredCount > 0 : answeredCount === questions.length;
+  const answered = questions.filter(item => draft.answers[item.id]?.trim());
+  const partial = ordinary && answered.length < questions.length;
   const submission = useQuery<SubmittedPractice | null>({
     queryKey: queryKeys.exams.submission(userId, payload.practice_id),
     queryFn: async ({ signal }) => {
@@ -112,7 +114,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   });
   const saved = submission.data;
   const recovering = !draft.examId && (submission.isPending || submission.isError || (draft.submitted && submission.isFetching));
-  const locked = submitting || !!draft.examId || !!saved || recovering;
+  const locked = preparing || submitting || !!draft.examId || !!saved || recovering;
 
   if (saved && draft.examId !== saved.exam_id) {
     setDraft({ ...draft, examId: saved.exam_id, submitted: true, assistance: saved.assistance || draft.assistance,
@@ -168,6 +170,12 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   }, [result, draft.examId, workspaceActive, conversationId, mobileLearning, payload.learning_task_id, questions.length]);
   const submittedPosition = partial ? answered.findIndex(item => item.id === question?.id) + 1 : position;
   const itemResult = result?.results.find(item => item.position === submittedPosition);
+  const hasAnswer = (item: PracticeQuestion) => {
+    if (item.id === 0 && draft.examId && itemResult?.answer_files?.length) return true;
+    return answerReady(item.controls || [], draft.answers[item.id] || '', item.id === 0 ? files : []);
+  };
+  const answeredCount = questions.filter(hasAnswer).length;
+  const canSubmit = ordinary ? answeredCount > 0 : answeredCount === questions.length;
   const graded = itemResult?.status === 'graded';
   const gradeSource = itemResult?.label_source || result?.label_source || payload.label_source;
   const modelEvaluation = gradeSource === 'model_rubric_grade';
@@ -202,16 +210,25 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
     try {
       // 在请求前保留提交状态，刷新或网络重试继续使用同一编号和答案。
       try { localStorage.setItem(storageKey, JSON.stringify(submitted)); } catch { /* 继续提交。 */ }
-      const { data } = await api.post('/quizzes/submit-exam/', {
+      const fields = {
         submission_id: payload.practice_id,
         ...(payload.learning_task_id ? { learning_task_id: payload.learning_task_id } : {}),
         ...((ordinary || payload.learning_task_id) && { assistance: draft.assistance }),
-        answers: questions.map(item => ({ question_id: item.id, answer: draft.answers[item.id] })),
-      });
+      };
+      const form = new FormData();
+      if (files.length) {
+        for (const [key, value] of Object.entries(fields)) form.append(key, value);
+        form.append('answer', draft.answers[0] || '');
+        for (const { kind, file } of files) form.append(kind, file);
+      }
+      const { data } = await api.post('/quizzes/submit-exam/', files.length ? form : {
+        ...fields, answers: questions.map(item => ({ question_id: item.id, answer: draft.answers[item.id] })),
+      }, files.length ? { timeout: 120000 } : undefined);
       const examId = Number(data.exam_id);
       if (!Number.isInteger(examId) || examId <= 0) throw new Error(t('未收到练习结果编号，请重试提交。'));
       if (mobileLearning && !partial) submittedHere.current = { examId, conversationId };
       setDraft(previous => ({ ...previous, examId }));
+      setFiles([]);
       onResult?.();
       useExamActivityStore.getState().start({ examId, total: partial ? answeredCount : questions.length, href: learningUrl(`/tests/results/${examId}`, payload.project_id || null, payload.conversation_id) });
     } catch (failure) {
@@ -242,10 +259,10 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
       }}>{active ? t('暂停练习') : t('开始／继续')}</button>}
     </header>
     <div className="um-inline-practice-progress"><span>{t('答题进度')}</span><span role="status">{answeredCount}/{questions.length}</span></div>
-    <div className="um-inline-practice-segments" aria-hidden="true">{questions.map(item => <span key={item.id} data-complete={!!draft.answers[item.id]?.trim()} />)}</div>
+    <div className="um-inline-practice-segments" aria-hidden="true">{questions.map(item => <span key={item.id} data-complete={hasAnswer(item)} />)}</div>
     <nav className="um-inline-practice-nav" aria-label={t('切换练习题目')}>{questions.map((item, position) => <button type="button" key={item.id}
-      aria-label={t('第 {0} 题{1}', { 0: position + 1, 1: draft.answers[item.id]?.trim() ? t('，已答') : t('，未答') })}
-      aria-current={position === index ? 'step' : undefined} data-answered={!!draft.answers[item.id]?.trim()}
+      aria-label={t('第 {0} 题{1}', { 0: position + 1, 1: hasAnswer(item) ? t('，已答') : t('，未答') })}
+      aria-current={position === index ? 'step' : undefined} data-answered={hasAnswer(item)}
       onClick={() => setDraft(previous => ({ ...previous, index: position }))}>{position + 1}</button>)}</nav>
     <article className="um-inline-practice-question">
       <p className="um-inline-practice-caption">{t('第')} {index + 1} {t('题')}{question.kp_name && ` · ${question.kp_name}`}</p>
@@ -262,9 +279,19 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
           onClick={() => setDraft(previous => ({ ...previous, answers: { ...previous.answers, [question.id]: option } }))}>
           <span>{String.fromCharCode(65 + optionIndex)}</span><MarkdownContent content={processMathContent(option)} />
         </button>)}
-      </div> : <textarea className="um-inline-practice-input" aria-label={t('本题答案')} placeholder={payload.response_type === 'code' ? t('粘贴代码，并说明思路、预期行为与已知结果…') : t('写下你的解释、分析或计算过程…')} maxLength={payload.learning_task_id ? 20000 : undefined} spellCheck={payload.response_type !== 'code'} disabled={locked}
-        value={draft.answers[question.id] || ''} onChange={event => setDraft(previous => ({ ...previous,
-          answers: { ...previous.answers, [question.id]: event.target.value } }))} />}
+      </div> : <>
+        {question.controls && !draft.examId && <TaskAnswerFiles controls={question.controls} files={files}
+          setFiles={setFiles} locked={locked} setBusy={setPreparing} onError={setError} />}
+        {draft.examId && itemResult?.answer_files && <SubmittedFiles examId={draft.examId} kinds={itemResult.answer_files} />}
+        {(!draft.examId || !itemResult?.answer_files || draft.answers[question.id]?.trim()) &&
+          <textarea className="um-inline-practice-input" aria-label={t('本题答案')}
+            placeholder={files.length || question.controls?.some(c => c.kind !== 'text' && c.required)
+              ? t('按题目要求补充观察、操作或理由…')
+              : payload.response_type === 'code' ? t('粘贴代码，并说明思路、预期行为与已知结果…') : t('写下你的解释、分析或计算过程…')}
+            maxLength={payload.learning_task_id ? 20000 : undefined} spellCheck={payload.response_type !== 'code'} disabled={locked}
+            value={draft.answers[question.id] || ''} onChange={event => setDraft(previous => ({ ...previous,
+              answers: { ...previous.answers, [question.id]: event.target.value } }))} />}
+      </>}
     </article>
     <details className="um-inline-practice-notes" key={question.id}>
       <summary>{t('本题草稿')}{draft.notes[question.id] ? t(' · 已记录') : ''}</summary>
