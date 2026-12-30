@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, CaretLeft, CaretRight, Graph, Spinner } from '@phosphor-icons/react';
 import { t } from '@/i18n';
+import { Link } from 'react-router-dom';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
@@ -126,10 +127,9 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
   onBack: () => void;
   onLocateSource?: (source: ProjectSourceSummary, target?: SourceAnchor) => void;
 }) {
-  const needsPage = activeAnchor.pageNumber == null && (activeAnchor.chunkId != null || activeAnchor.chunkIndex != null || !!activeAnchor.quote);
-  const directFile = mobile && summary?.file_preview_url && (summary.source_type === 'image'
-    || (summary.source_type === 'pdf' && summary.unit_count > 0 && !needsPage));
-  const detail = useWorkbenchSourceDetail(directFile ? undefined : projectId, activeAnchor.sourceId, summary);
+  const [textMode, setTextMode] = useState(!!(activeAnchor.quote || activeAnchor.span));
+  const [find, setFind] = useState('');
+  const detail = useWorkbenchSourceDetail(projectId, activeAnchor.sourceId, summary);
   const source = detail.data;
   const [pages, setPages] = useState(!mobile && !!activeAnchor.region);
   const [selection, setSelection] = useState<{ chunkId: number; quote: string }>();
@@ -191,7 +191,7 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
       behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
       block: 'center',
     });
-  }, [activeAnchor, activeChunk, preview]);
+  }, [activeAnchor, activeChunk, preview, textMode]);
 
   const seconds = activeAnchor.startSeconds ?? activeChunk?.start_seconds ?? null;
   const topPlayback = source && sourcePlaybackHref(source, seconds, conversationId);
@@ -225,15 +225,32 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
       </WorkbenchPlaybackLink>}
     </div>
   </>;
-  const questions = citations?.passageQuestions?.filter(row => row.passage.sourceId === entry?.id && row.passage.updated === entry?.updated_at);
-  const history = !!questions?.length && <details className="px-3 py-1 text-sm">
-    <summary>{t('本对话中的原文提问')} · {questions.length}</summary>
+  const questions = citations?.passageQuestions?.filter(row => row.passage.sourceId === entry?.id && row.passage.updated === entry?.updated_at) ?? [];
+  const others = source?.questions?.filter(row => row.conversation_id !== conversationId) ?? [];
+  const history = (questions.length + others.length > 0) && <details className="max-h-36 overflow-auto px-3 py-1 text-sm">
+    <summary>{t('原文提问')} · {questions.length + others.length}</summary>
     {questions.map(row => <button className="block w-full truncate py-1 text-left" key={row.id} onClick={() => citations?.revisit?.(row.id)}>
       {row.passage.quote || t('第 {0} 页', { 0: row.passage.pageNumber })} · {row.text}</button>)}
+    {others.map(row => <Link className="block truncate py-1" key={row.id}
+      to={'/xiaoyu?project=' + projectId + '&conversation=' + row.conversation_id + '&message=' + row.id} onClick={onBack}>
+      {row.passage.quote || t('第 {0} 页', { 0: row.passage.pageNumber })} · {row.text}</Link>)}
   </details>;
+  const term = find.trim().toLowerCase();
+  const results = term ? source?.chunks.filter(chunk => chunk.content.toLowerCase().includes(term)) : [];
   const reader = <>
     {header}
     {!mobile && history}
+    {!!source?.chunks.length && !preview && !pages && <div className="mx-3 max-h-40 overflow-auto text-sm">
+      <input type="search" aria-label={t('查找原文')} placeholder={t('查找原文')} className="w-full rounded-md bg-muted px-2 py-1.5"
+        value={find} onChange={event => setFind(event.currentTarget.value)} />
+      {term && !results?.length && <p>{t('暂无匹配内容')}</p>}
+      {results?.map(chunk => {
+        const at = chunk.content.toLowerCase().indexOf(term);
+        return <button className="block w-full truncate py-1 text-left" key={chunk.id} onClick={() =>
+          citations?.onSelect({ sourceId: source.id, chunkId: chunk.id, quote: chunk.content.slice(at, at + term.length) })}>
+          {chunk.locator_label} · {chunk.content.slice(Math.max(0, at - 18), at + term.length + 48)}</button>;
+      })}
+    </div>}
     {!mobile && pdfPath && !!source?.unit_count && <button className="um-agent-button" onClick={() => setPages(!pages)}>
       {pages ? t('退出原页框选') : t('原页框选')}</button>}
     {selection && source && citations?.ask && <button className="um-agent-button" onMouseDown={event => event.preventDefault()}
@@ -295,7 +312,9 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
         </header>
         {history}
         {topPlayback && <WorkbenchPlaybackLink href={topPlayback}>{t('去伴学观看')}</WorkbenchPlaybackLink>}
-        {pdfPath && entry && entry.unit_count > 0 && (directFile || source)
+        {pdfPath && !!source?.chunks.length && <button className="um-agent-button" onClick={() => setTextMode(!textMode)}>
+          {textMode ? t('查看原页') : t('文本定位视图')}</button>}
+        {pdfPath && entry && entry.unit_count > 0 && !textMode
           ? <PageImages path={pdfPath} count={entry.unit_count} page={page} />
           : entry?.source_type === 'image' && entry.file_preview_url
             ? <div className="um-wb-reader-content"><ImagePreview path={entry.file_preview_url} title={title} /></div>

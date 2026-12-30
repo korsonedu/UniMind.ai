@@ -434,7 +434,7 @@ class AIChatListView(generics.ListAPIView):
         messages = self.get_queryset().order_by().exclude(content='[Thinking...]')
         if term := request.query_params.get('search', '').strip():
             titled = Conversation.objects.filter(user=request.user).filter(
-                Q(previous_titles__icontains=term) | Q(title__icontains=term)).values('conversation_id')
+                Q(previous_titles__icontains=term) | Q(title__icontains=term) | Q(subject__icontains=term)).values('conversation_id')
             return Response(list(messages.filter(Q(content__icontains=term) | Q(metadata__topic_title__icontains=term) | Q(conversation_id__in=titled))
                                  .values_list('conversation_id', flat=True).distinct()))
         rows = list(messages.values('conversation_id').annotate(
@@ -445,7 +445,7 @@ class AIChatListView(generics.ListAPIView):
             'pk', Substr('content', 1, 31)))
         details = {row.conversation_id: row for row in Conversation.objects.filter(
             user=request.user, conversation_id__in=[item['conversation_id'] for item in rows]
-        ).only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived')}
+        ).only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived', 'subject')}
         summaries = []
         for row in rows:
             conversation = details.get(row['conversation_id'])
@@ -455,6 +455,7 @@ class AIChatListView(generics.ListAPIView):
                 'has_teaching': bool(row['teaching']), 'conversation_title': conversation.title if conversation else '',
                 'conversation_pinned': bool(conversation and conversation.is_pinned),
                 'conversation_archived': bool(conversation and conversation.is_archived),
+                'conversation_subject': conversation.subject if conversation else '',
                 'conversation_project': conversation.project_id if conversation else None,
             })
         return Response(summaries)
@@ -496,7 +497,9 @@ class AIChatListView(generics.ListAPIView):
         ).values('title')[:1]
         qs = qs.annotate(_conversation_title=Subquery(title_subquery))
         project_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('project_id')[:1]
-        qs = qs.annotate(_conversation_project=Subquery(project_subquery))
+        qs = qs.annotate(_conversation_project=Subquery(project_subquery),
+                         _conversation_subject=Subquery(Conversation.objects.filter(user=self.request.user,
+                             conversation_id=OuterRef('conversation_id')).values('subject')[:1]))
         pinned_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('is_pinned')[:1]
         archived = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id'), is_archived=True)
         qs = qs.annotate(_conversation_pinned=Subquery(pinned_subquery), _conversation_archived=Exists(archived))

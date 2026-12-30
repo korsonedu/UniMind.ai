@@ -272,11 +272,30 @@ class WorkbenchGrounding:
                 scores[chunk.pk] / maximum + 0.35 * max(0, semantic.get(chunk.pk, 0))
             ))
         matches = [chunk for chunk in ranked if scores[chunk.pk] > 0 or semantic.get(chunk.pk, 0) >= 0.45]
-        # Reserve a place for a relevant primary text without suppressing conflicting sources.
-        primary = next((chunk for chunk in matches if self.sources[chunk.source_id].is_primary), None)
-        if primary is not None:
-            matches.remove(primary)
-            matches.insert(0, primary)
+        # Compare editions of the same title only. Upload order does not imply publication order.
+        families = defaultdict(list)
+        requested = set()
+        for source_id in dict.fromkeys(chunk.source_id for chunk in matches):
+            title = Path(self.sources[source_id].title).stem
+            edition = re.search(r'第\s*(\d+)\s*版|((?:19|20)\d{2})\s*年?版', title)
+            if not edition:
+                continue
+            if edition[0] in query:
+                requested.add(source_id)
+            family = (title[:edition.start()] + title[edition.end():]).strip(' -_（）()')
+            if family:
+                families[family, edition.lastindex].append((int(edition[edition.lastindex]), source_id))
+        for versions in families.values():
+            if len(versions) > 1 and versions[0][0] < max(number for number, _ in versions):
+                newest = max(versions, key=lambda pair: pair[0])[1]
+                best = next(chunk for chunk in matches if chunk.source_id == newest)
+                matches.remove(best)
+                matches.insert(next(i for i, chunk in enumerate(matches) if chunk.source_id == versions[0][1]), best)
+        for preferred in ({key for key, row in self.sources.items() if row.is_primary}, requested):
+            best = next((chunk for chunk in matches if chunk.source_id in preferred), None)
+            if best:
+                matches.remove(best)
+                matches.insert(0, best)
         if include_unmatched and not matches:
             matches = [group[0] for group in self.chunks_by_source.values() if group]
         return matches[:RETRIEVAL_LIMIT]

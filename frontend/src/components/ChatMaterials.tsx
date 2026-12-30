@@ -84,7 +84,11 @@ async function imageData(file: File) {
 
 export function useChatMaterials(id: string, mobile: boolean, mention: () => void) {
   const originals = useRef(new WeakMap<Material, File>());
-  const [sent, setSent] = useState<{ id: string; files: File[] }>();
+  const [sent, setSent] = useState<Record<string, File[]>>({});
+  const savedFiles = useMemo(() => {
+    const previous = window.history.state?.chatFiles;
+    return previous?.id === id ? previous.files as File[] : [];
+  }, [id]);
   const [byChat, setByChat] = useState<Record<string, Material[]>>({});
   const saved = useMemo(() => tabDraft<Material[]>(id, []), [id]);
   const items = byChat[id] ?? saved;
@@ -155,10 +159,16 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
   const references = items.filter(x => x.kind).map(({ kind, id, version, chunk_id, offset }) => ({ kind, id, version, chunk_id, offset }));
   const payload = { ...(images.length && { images }), ...(documents.length || references.length ? { chat_materials: { documents, references } } : {}) };
   return { panel, button, busy, upload, payload,
-    projectFiles: sent?.id === id ? sent.files : [],
+    projectFiles: sent[id] ?? savedFiles,
     clear: () => {
       const files = items.flatMap(item => originals.current.get(item) ?? []);
-      if (files.length) setSent({ id, files });
+      if (files.length) {
+        const merged = Array.from(new Set([...(sent[id] ?? savedFiles), ...files]));
+        setSent(previous => ({ ...previous, [id]: merged }));
+        try {
+          window.history.replaceState({ ...window.history.state, chatFiles: { id, files: merged } }, '');
+        } catch { /* The in-memory originals remain available if history storage is full. */ }
+      }
       update(list => list.filter(x => x.pinned || !items.includes(x)));
     },
     restore: () => update(list => [...items.filter(x => !x.pinned && !list.includes(x)), ...list]),

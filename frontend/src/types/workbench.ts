@@ -54,6 +54,7 @@ export interface ProjectSourceSummary {
 }
 
 export interface ProjectSourceDetail extends ProjectSourceSummary {
+  questions?: { id: number; conversation_id: string; text: string; passage: SourcePassage }[];
   chunks: ProjectSourceChunk[];
 }
 

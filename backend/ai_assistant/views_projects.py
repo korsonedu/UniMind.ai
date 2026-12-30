@@ -137,7 +137,7 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Conversation
-        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id')
+        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id', 'subject')
         read_only_fields = ('conversation_id',)
 
     def __init__(self, *args, **kwargs):
@@ -145,6 +145,11 @@ class ConversationUpdateSerializer(serializers.ModelSerializer):
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
 
     def update(self, instance, validated_data):
+        project = validated_data.get('project', instance.project)
+        if project != instance.project:
+            validated_data['subject'] = ''
+        elif validated_data.get('subject') and not project:
+            raise ValidationError('请先选择所属项目。')
         if 'title' in validated_data:
             from .models import PendingConversationTitle
             instance.previous_titles = instance.titles_before(validated_data['title'])

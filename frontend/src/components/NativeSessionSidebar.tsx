@@ -109,7 +109,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const deleteSlot = useRef<HTMLDivElement>(null);
   const [expandedProjects, setExpandedProjects] = useState<Record<number, boolean>>({});
   const setExpanded = (id: number, open: boolean) => setExpandedProjects(previous => ({ ...previous, [id]: open }));
-  const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string; subject?: boolean } | null>(null);
   const [updating, setUpdating] = useState(false);
   const [pinnedFeedback, setPinnedFeedback] = useState<number>();
   const listRef = useRef<HTMLElement>(null);
@@ -268,6 +268,10 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const SubContent = context ? ContextMenuSubContent : DropdownMenuSubContent;
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
+        {!!session.projectId && <Item disabled={updating || !session.conversationId} onSelect={() => {
+          setSearchOpen(false);
+          setRenaming({ session, name: session.subject || '', subject: true });
+        }}><Folder size={15} />{t('设置科目分区')}</Item>}
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
         <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_archived: !session.isArchived })}>
           <Folder size={15} />{session.isArchived ? t('移出收纳') : t('收纳对话')}</Item>
@@ -289,7 +293,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
     const title = session.title || session.label;
     const projectName = (search || mobileHistory) && session.projectId
-      ? controls.projects.find(project => project.id === session.projectId)?.name : undefined;
+      ? [controls.projects.find(project => project.id === session.projectId)?.name, session.subject].filter(Boolean).join(' · ') : undefined;
     return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={`session:${session.id}`}
       data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
     <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messageCount ?? session.messages.length })}>
@@ -382,6 +386,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const newChat = () => { setExpanded(project.id, true); onNewInProject(project.id); };
           const contentId = `${projectsId}-${project.id}`;
           const projectSessions = ordered.filter(session => session.projectId === project.id);
+          const subjects = [...new Set(projectSessions.map(row => row.subject || ''))];
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
           const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : undefined);
           const openIntake = navigation?.onOpenIntake ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : openGraph);
@@ -442,9 +447,12 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                   </span>
                 </button>
               </li>}
-              {projectSessions.map(session => renderSession(session, {
-                active: !navigation?.graphActive && navigation?.activeBlockId === undefined && session.id === activeSessionId,
-              }))}
+              {subjects.flatMap(subject => [
+                (subject || subjects.length > 1) && <li key={'subject:' + subject} className="um-agent-section-label">{subject || t('未分区')}</li>,
+                ...projectSessions.filter(row => (row.subject || '') === subject).map(session => renderSession(session, {
+                  active: !navigation?.graphActive && navigation?.activeBlockId === undefined && session.id === activeSessionId,
+                })),
+              ])}
               {!openGraph && !projectSessions.length && <li className="um-agent-project-empty"><button data-session-new onClick={() => onNewInProject(project.id)}>{t('开始对话')}</button></li>}
             </ul></Collapse>
           </section>;
@@ -459,15 +467,19 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     <FormDialog open={renaming !== null} onOpenChange={open => { if (!open && !updating) setRenaming(null); }}>
       <DialogContent compact showClose={!updating}>
         <DialogHeader>
-          <DialogTitle className="text-lg">{t('重命名对话')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('为此对话设置一个便于查找的名称。')}</DialogDescription>
+          <DialogTitle className="text-lg">{t(renaming?.subject ? '设置科目分区' : '重命名对话')}</DialogTitle>
+          <DialogDescription className="sr-only">{t(renaming?.subject ? '选择已有科目或输入新科目，留空移出分区。' : '为此对话设置一个便于查找的名称。')}</DialogDescription>
         </DialogHeader>
-        {renaming && <form onSubmit={async event => { event.preventDefault(); if (await update(renaming.session, { title: renaming.name.trim() })) setRenaming(null); }}>
-          <Input autoFocus aria-label={t('对话名称')} required maxLength={120} value={renaming.name} disabled={updating}
+        {renaming && <form onSubmit={async event => { event.preventDefault(); if (await update(renaming.session, renaming.subject ? { subject: renaming.name.trim() } : { title: renaming.name.trim() })) setRenaming(null); }}>
+          {renaming.subject && <datalist id="um-project-subjects">
+            {[...new Set(sessions.filter(row => row.projectId === renaming.session.projectId && row.subject).map(row => row.subject))].map(subject => <option key={subject} value={subject} />)}
+          </datalist>}
+          <Input autoFocus aria-label={t(renaming.subject ? '科目名称' : '对话名称')} required={!renaming.subject} maxLength={renaming.subject ? 60 : 120}
+            list={renaming.subject ? 'um-project-subjects' : undefined} placeholder={renaming.subject ? t('选择或输入科目，留空移出分区') : undefined} value={renaming.name} disabled={updating}
             className="mb-5" onChange={event => setRenaming({ ...renaming, name: event.target.value })} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={updating} onClick={() => setRenaming(null)}>{t('取消')}</Button>
-            <MorphButton type="submit" status={updating ? 'loading' : 'idle'} disabled={!renaming.name.trim()}
+            <MorphButton type="submit" status={updating ? 'loading' : 'idle'} disabled={!renaming.subject && !renaming.name.trim()}
               idleLabel={t('保存')} loadingLabel={t('保存中…')} />
           </DialogFooter>
         </form>}

@@ -371,7 +371,16 @@ class ProjectSourceDetailView(ProjectSourceView):
     def get(self, request, pk, source_id):
         source = get_object_or_404(self.sources(pk, with_alignment=True).prefetch_related('chunks'), pk=source_id)
         self.add_build_source_counts([source])
-        return Response(ProjectSourceDetailSerializer(source).data)
+        from .models import AIChatMessage, Conversation
+        data = ProjectSourceDetailSerializer(source).data
+        conversations = Conversation.objects.filter(user=request.user, project_id=pk).values('conversation_id')
+        questions = AIChatMessage.objects.filter(user=request.user, bot__is_xiaoyu=True, role='user',
+            conversation_id__in=conversations, metadata__chat_materials__passage__sourceId=str(source.pk),
+            metadata__chat_materials__passage__updated=data['updated_at']).order_by('-pk')
+        data['questions'] = [{'id': row.pk, 'conversation_id': row.conversation_id, 'text': row.content[:180],
+                              'passage': row.metadata['chat_materials']['passage']}
+                             for row in questions.only('pk', 'content', 'conversation_id', 'metadata')[:50]]
+        return Response(data)
 
     def patch(self, request, pk, source_id):
         with transaction.atomic():

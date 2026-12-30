@@ -438,6 +438,7 @@ class Conversation(models.Model):
     bot = models.ForeignKey('Bot', on_delete=models.CASCADE)
     title = models.CharField(max_length=120, blank=True, default='')
     auto_title = models.BooleanField(default=False, db_default=False)
+    subject = models.CharField(max_length=60, blank=True, default='', db_default='')
     previous_titles = models.TextField(blank=True, default='', db_default='')
     is_archived = models.BooleanField(default=False, db_default=False)
     is_pinned = models.BooleanField(default=False)
