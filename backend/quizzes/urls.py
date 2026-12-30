@@ -4,7 +4,7 @@ from .views_question import (
     AdminQuestionListView,
 )
 from .views_exam import (
-    SubmitExamView, ExamDetailView, ExamStatusView, ExamListView, ExamRetryView, ExamSubmissionView,
+    SubmitExamView, ExamDetailView, ExamStatusView, ExamListView, ExamRetryView, ExamSubmissionView, ExamAnswerFileView,
 )
 from .views_memorix import (
     ToggleFavoriteView, ToggleMasteredView, QuizStatsView,
@@ -20,6 +20,7 @@ urlpatterns = [
     path('submissions/<uuid:submission_id>/', ExamSubmissionView.as_view(), name='exam-submission'),
     path('exams/', ExamListView.as_view(), name='exam-list'),
     path('exams/<int:pk>/', ExamDetailView.as_view(), name='exam-detail'),
+    path('exams/<int:pk>/answer-files/<int:index>/', ExamAnswerFileView.as_view(), name='exam-answer-file'),
     path('exams/<int:pk>/status/', ExamStatusView.as_view(), name='exam-status'),
     path('exams/<int:pk>/retry/', ExamRetryView.as_view(), name='exam-retry'),
     path('stats/', QuizStatsView.as_view(), name='quiz-stats'),

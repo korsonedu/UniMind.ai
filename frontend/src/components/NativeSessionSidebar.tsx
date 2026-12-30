@@ -1,8 +1,11 @@
+import { toast } from 'sonner';
+import { notesApi } from '@/lib/notes';
+import type { Material } from './ChatMaterials';
 import api from '@/lib/api';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { getLocale, t, useLocale } from '@/i18n';
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { MagnifyingGlass, Plus, Trash, CaretRight, Folder, FolderOpen, DotsThree, MapTrifold, PencilSimple, PencilSimpleLine, NotePencil, PushPin, X } from '@phosphor-icons/react';
 import { useWorkspaceSidebarHost } from './WorkspaceSidebar';
@@ -41,8 +44,10 @@ export interface ProjectSidebarNavigation {
   onDropExcerpt?: (text: string) => void;
 }
 
+type SearchHit = Material & { conversation_id?: string; project_id?: number; block_id?: number; locator?: string; build_id?: string };
+
 interface Props extends SessionSidebarProps {
-  initialInstructions?: string;
+  projectFiles: File[];
   deleteReflow?: RefObject<ListReflowCarry | undefined>;
   claimMenuRequest: (key: string) => boolean;
   projectControls: ConversationProjectControls;
@@ -52,28 +57,52 @@ interface Props extends SessionSidebarProps {
   onUpdate: (session: ConversationSession, patch: ConversationPatch) => Promise<boolean>;
 }
 
-export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions, deleteReflow }: Props) {
+export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, projectFiles, deleteReflow }: Props) {
   useLocale();
   const isMobile = useIsMobile();
   const [showProjects, setShowProjects] = useState(false);
   const mobileHistory = isMobile && !showProjects;
   const [droppingExcerpt, setDroppingExcerpt] = useState(false);
   const searchHost = useWorkspaceSidebarHost()?.searchHost;
+  const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const [scope, setScope] = useState('对话');
+  const [hits, setHits] = useState<SearchHit[]>();
+  const [searchFailed, setSearchFailed] = useState(false);
+  const current = sessions.find(row => row.id === activeSessionId);
+  const term = query.trim().toLowerCase();
+  const searchTabs = ['对话', ...(current ? ['本对话', '议题'] : []), '重要观点', '项目', '笔记', '知识点', '资料', '学习成果', '已收纳'];
   const [matches, setMatches] = useState<string[]>([]);
+  const searchKey = scope + ':' + term;
+  const [lastSearch, setLastSearch] = useState(searchKey);
+  if (searchKey !== lastSearch) {
+    setLastSearch(searchKey);
+    setHits(undefined);
+    setMatches([]);
+    setSearchFailed(false);
+  }
   useEffect(() => {
-    if (!query.trim()) return;
+    if (['项目', '本对话', '议题', '已收纳'].includes(scope) || (!term && scope === '对话')) return;
     const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void api.get<string[]>('/ai/history/', { params: { summary: 1, search: query.trim() }, signal: controller.signal })
-        .then(({ data }) => { if (!controller.signal.aborted) setMatches(data); }).catch(() => {});
-    }, 250);
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      try {
+        if (scope === '对话') {
+          const { data } = await api.get<string[]>('/ai/history/', { params: { summary: 1, search: term }, signal });
+          if (!signal.aborted) setMatches(data);
+        }
+        const data: SearchHit[] = scope === '笔记'
+          ? (await notesApi.lookup({ q: term }, signal)).map(note => ({ id: String(note.id), title: note.title || t('未命名笔记') }))
+          : (await api.get<SearchHit[]>('/ai/chat/references/', { params: { kind: scope, q: term }, signal })).data;
+        if (!signal.aborted) setHits(data);
+      } catch { if (!signal.aborted) setSearchFailed(true); }
+    }, 220);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [query]);
+  }, [term, scope]);
   const [searchOpen, setSearchOpen] = useState(false);
   const results = useRef<HTMLElement>(null);
   const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
-  const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean; conversationId?: string; folder?: boolean } | null>(null);
   const saveFolder = useRef<() => Promise<boolean>>(null);
   const [savingProject, setSavingProject] = useState(false);
   const projectNameInput = useRef<HTMLInputElement>(null);
@@ -85,7 +114,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const deleteSlot = useRef<HTMLDivElement>(null);
   const [expandedProjects, setExpandedProjects] = useState<Record<number, boolean>>({});
   const setExpanded = (id: number, open: boolean) => setExpandedProjects(previous => ({ ...previous, [id]: open }));
-  const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ session: ConversationSession; name: string; subject?: boolean } | null>(null);
   const [updating, setUpdating] = useState(false);
   const [pinnedFeedback, setPinnedFeedback] = useState<number>();
   const listRef = useRef<HTMLElement>(null);
@@ -98,6 +127,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [searchParams, setSearchParams] = useSearchParams();
   const personalSpace = isPersonalWorkspace();
   const newAction = searchParams.get('new');
+  const fromChat = searchParams.get('from');
+  const createFrom = (session: ConversationSession, planning = !personalSpace) => {
+    const files = personalSpace && session.id === activeSessionId ? projectFiles : [];
+    const name = files[0]?.name.replace(/\.[^.]+$/, '') || session.title || session.label;
+    setSearchOpen(false);
+    setEditing({ conversationId: session.conversationId, name: name.slice(0, 60), instructions: '', files, planning });
+  };
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
   const commitDelete = useEffectEvent(async (target: DeleteTarget) => {
     // Deleting the active project can remount the sidebar in free chat.
@@ -130,22 +166,27 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const timer = window.setTimeout(() => {
       if (!claimMenuRequest(location.key)) return;
       if (newAction === 'chat') onNew();
-      else setEditing({ name: '', instructions: initialInstructions || '', files: [], planning: planNewProject });
-      setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); return next; }, { replace: true });
+      else if (fromChat) {
+        if (current?.conversationId === fromChat && !current.projectId) createFrom(current, true);
+        else toast.error(t('请从当前自由对话新建项目。'));
+      } else setEditing({ name: '', instructions: '', files: [], planning: planNewProject });
+      setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); next.delete('from'); return next; }, { replace: true });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, initialInstructions]);
+  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, fromChat, current, projectFiles]);
   const projectsId = useId();
   // Keep block chats available through the graph, including older sessions matched after loading it.
-  const ordered = sessions
+  const all = sessions
     .filter(session => session.learningActivity?.block_id == null && !projectNavigation?.blockIdBySession.has(session.id))
     .reverse().sort((a, b) => Number(!!b.isPinned) - Number(!!a.isPinned));
+  const ordered = all.filter(row => !row.isArchived);
   const historyGroups = new Map<string, ConversationSession[]>();
   if (mobileHistory) {
     const day = new Date();
     const today = day.setHours(0, 0, 0, 0);
     const yesterday = day.setDate(day.getDate() - 1);
     for (const session of ordered) {
+      if (session.projectArchived) continue;
       if (queuedDelete && 'session' in queuedDelete && queuedDelete.session.id === session.id) continue;
       const time = Date.parse(session.lastTime);
       const key = session.isPinned ? t('已置顶') : time >= today ? t('今天') : time >= yesterday ? t('昨天') : t('更早');
@@ -154,11 +195,49 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       else historyGroups.set(key, [session]);
     }
   }
-  const filtered = ordered.filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(query.trim().toLowerCase()));
+  const filtered = (scope === '已收纳' ? all.filter(row => row.isArchived) : scope === '对话' ? (term ? all : ordered) : [])
+    .filter(session => matches.includes(session.conversationId ?? '') || [session.title, session.label, ...session.messages.map(message => message.content)].join(' ').toLowerCase().includes(term));
+  const found: SearchHit[] = scope === '本对话' || scope === '议题' ? (current?.messages ?? []).flatMap((row, index, rows) => {
+    if (!row.id || row.toolStep || row.streaming) return [];
+    const topic = row.metadata?.topic_title || row.metadata?.ulp?.title;
+    const marked = row.metadata?.important;
+    const starts = row.role === 'user' && (row.metadata?.topic_start || index === 0 ||
+      Date.parse(row.timestamp || '') - Date.parse(rows[index - 1]?.timestamp || '') >= 30 * 60 * 1000);
+    if (scope === '议题' && !topic && !starts && !marked) return [];
+    if (!term && scope === '本对话' && row.role !== 'user' && !marked) return [];
+    const title = (marked ? '★ ' : '') + (topic || (row.role === 'user' ? t('我') : t('小宇')));
+    if (term && !(title + ' ' + row.content).toLowerCase().includes(term)) return [];
+    return [{ id: String(row.id), conversation_id: current?.conversationId, title, text: row.content }];
+  })
+    : scope === '项目' ? controls.projects.filter(row => row.name.toLowerCase().includes(term)).map(row => ({ project_id: row.id, title: row.name }))
+    : scope === '已收纳' || (scope === '对话' && !term) ? [] : hits ?? [];
   const uncategorized = ordered.filter(session => !controls.projects.some(project => project.id === session.projectId));
   const select = (session: ConversationSession) => {
     if (searchOpen && session.projectId) setExpanded(session.projectId, true);
     onSelect(session);
+    setSearchOpen(false);
+  };
+  const openHit = (hit: SearchHit) => {
+    if (hit.conversation_id) {
+      const row = sessions.find(session => session.conversationId === hit.conversation_id);
+      if (!row) return;
+      select(row);
+      setSearchParams(previous => { previous.set('message', hit.id!); return previous; }, { replace: true });
+    } else if (scope === '笔记') navigate('/notes/' + hit.id);
+    else if (hit.project_id) {
+      const params = new URLSearchParams({ project: String(hit.project_id) });
+      if (scope === '资料') {
+        params.set('source', hit.id!);
+        if (hit.chunk_id) params.set('chunk', String(hit.chunk_id));
+      }
+      if (scope === '学习成果') {
+        if (hit.id?.startsWith('outcome-')) params.set('learning_view', 'report');
+        else params.set('artifact', hit.id!);
+      }
+      if (scope === '知识点' && hit.block_id) params.set('block', String(hit.block_id));
+      if (scope !== '项目' && !params.has('learning_view')) params.set('resourceProject', String(hit.project_id));
+      navigate('/xiaoyu?' + params);
+    }
     setSearchOpen(false);
   };
   const update = async (session: ConversationSession, patch: ConversationPatch) => {
@@ -198,8 +277,15 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const SubContent = context ? ContextMenuSubContent : DropdownMenuSubContent;
     return <>
         <Item disabled={updating || !session.conversationId} onSelect={() => { setSearchOpen(false); setRenaming({ session, name: session.title || session.label }); }}><PencilSimple size={15} />{t('重命名')}</Item>
+        {!!session.projectId && <Item disabled={updating || !session.conversationId} onSelect={() => {
+          setSearchOpen(false);
+          setRenaming({ session, name: session.subject || '', subject: true });
+        }}><Folder size={15} />{t('设置科目分区')}</Item>}
         <Item disabled={updating || !session.conversationId} onSelect={() => void updatePin(session)}><PushPin size={15} />{session.isPinned ? t('取消置顶') : t('置顶')}</Item>
+        <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_archived: !session.isArchived })}>
+          <Folder size={15} />{session.isArchived ? t('移出收纳') : t('收纳对话')}</Item>
         <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!session.hasTeaching || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
+          {!session.projectId && <Item onSelect={() => createFrom(session)}>{t('用这段对话新建项目')}</Item>}
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
@@ -216,7 +302,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const unread = session.conversationId ? unreadIds?.has(session.conversationId) : false;
     const title = session.title || session.label;
     const projectName = (search || mobileHistory) && session.projectId
-      ? controls.projects.find(project => project.id === session.projectId)?.name : undefined;
+      ? [controls.projects.find(project => project.id === session.projectId)?.name, session.subject].filter(Boolean).join(' · ') : undefined;
     return <ContextMenu key={session.id}><ContextMenuTrigger asChild><li data-active={active} data-session-row-id={search ? undefined : session.id} data-reflow-row={`session:${session.id}`}
       data-motion-highlight={!search && pinnedFeedback === session.id || undefined}>
     <button data-session-select aria-current={active ? 'page' : undefined} onClick={() => select(session)} title={t('{0} · {1} 条', { 0: title, 1: session.messageCount ?? session.messages.length })}>
@@ -232,11 +318,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   </li></ContextMenuTrigger><ContextMenuContent className="um-native-menu" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>{sessionActions(session, true)}</ContextMenuContent></ContextMenu>;
   };
   const filePicker = editing && editing.id === undefined && personalSpace &&
-    <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing, files: [...editing.files, ...files] })} />;
+    <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing,
+      name: editing.name || files[0]?.name.replace(/\.[^.]+$/, '').slice(0, 60) || '',
+      files: [...editing.files, ...files] })} />;
   const searchDialog = (
       <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
         <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={isMobile ? 18 : 16} /></button></Dialog.Trigger>
-        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" onTouchEnd={isMobile ? event => event.preventDefault() : undefined} /><Dialog.Content className="um-native-agent um-agent-search-dialog" onCloseAutoFocus={() => setQuery('')}>
+        <Dialog.Portal><Dialog.Overlay className="um-agent-search-overlay" onTouchEnd={isMobile ? event => event.preventDefault() : undefined} /><Dialog.Content className="um-native-agent um-agent-search-dialog" onCloseAutoFocus={() => { setQuery(''); setMatches([]); setScope('对话'); }}>
           <Dialog.Title className="sr-only">{t('搜索对话')}</Dialog.Title><Dialog.Description className="sr-only">{t('按标题或对话内容搜索所有项目。')}</Dialog.Description>
           <div className={isMobile ? 'um-mobile-history-search' : 'um-agent-search'}>
             <label className={isMobile ? 'um-agent-search' : 'contents'}>
@@ -248,11 +336,28 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                 }
                 setMatches([]);
                 setQuery(event.target.value);
-              }} placeholder={t('搜索标题或对话内容…')} aria-label={t('搜索标题或对话内容')} />
+              }} placeholder={t('搜索标题或正文…')} aria-label={t('搜索标题或对话内容')} />
             </label>
             <Dialog.Close asChild><button className={isMobile ? undefined : 'um-agent-icon-button'} aria-label={t('关闭搜索')}>{isMobile ? t('取消') : <X size={16} />}</button></Dialog.Close>
           </div>
-          <nav ref={results} aria-label={t('搜索结果')}><ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>{!filtered.length && <p className="um-agent-empty">{query.trim() ? t('没有匹配的对话') : t('暂无对话')}</p>}</nav>
+          <div className="flex flex-wrap gap-1 border-b p-2 text-xs">{searchTabs.map(tab =>
+            <button key={tab} className="rounded-md px-2 py-1.5 aria-pressed:bg-muted" aria-pressed={scope === tab}
+              onClick={() => { setScope(tab); setHits(undefined); setMatches([]); }}>{t(tab)}</button>)}</div>
+          <nav ref={results} aria-label={t('搜索结果')}>
+            {found.map(hit => {
+              const at = Math.max(0, (hit.text?.toLowerCase().indexOf(term) ?? 0) - 22);
+              const snippet = hit.text?.slice(at, at + 160);
+              const canOpen = hit.conversation_id ? sessions.some(row => row.conversationId === hit.conversation_id) : scope === '笔记' || hit.project_id;
+              const content = <><span className="line-clamp-1">{hit.title} {hit.locator}</span>
+                {snippet && !hit.title.includes(snippet) && <small className="line-clamp-2 text-muted-foreground">{snippet}</small>}</>;
+              return canOpen ? <button key={hit.id || hit.project_id} onClick={() => openHit(hit)}
+                className="block w-full rounded-lg p-2 text-left text-sm hover:bg-muted">{content}</button>
+                : <details key={hit.id} className="p-2 text-sm"><summary>{hit.title}</summary>{hit.text}</details>;
+            })}
+            <ul>{filtered.map(session => renderSession(session, { search: true }))}</ul>
+            {searchFailed ? <p role="alert">{t('搜索失败，请重试。')}</p> : !found.length && !filtered.length &&
+              <p className="um-agent-empty">{!hits && !['项目', '已收纳', '本对话', '议题'].includes(scope) && (term || scope !== '对话') ? t('搜索中…') : t('暂无匹配内容')}</p>}
+          </nav>
         </Dialog.Content></Dialog.Portal>
       </Dialog.Root>
   );
@@ -281,7 +386,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           <ul>{group.map(session => renderSession(session))}</ul>
         </section>)}
         {!ordered.length && <p className="um-agent-empty">{t('暂无历史对话')}</p>}
-      </> : <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
+      </> : <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
           if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
             return isMobile ? null : <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
@@ -290,8 +395,9 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const newChat = () => { setExpanded(project.id, true); onNewInProject(project.id); };
           const contentId = `${projectsId}-${project.id}`;
           const projectSessions = ordered.filter(session => session.projectId === project.id);
+          const subjects = [...new Set(projectSessions.map(row => row.subject || ''))];
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
-          const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
+          const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : undefined);
           const openIntake = navigation?.onOpenIntake ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : openGraph);
           const entry = <button className="um-learning-project-entry" {...dragHandle} data-session-open={isMobile || !expanded || undefined} title={project.name}
             aria-expanded={isMobile ? undefined : expanded} aria-controls={isMobile ? undefined : contentId} onClick={() => {
@@ -299,7 +405,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               toggle();
               if (expanded || controls.projectId === project.id) return;
             }
-            if (openGraph) openGraph(); else controls.open(project.id);
+            if (onOpenProjectGraph) onOpenProjectGraph(project.id); else controls.open(project.id);
           }} aria-label={t('进入项目：{0}', { 0: project.name })}>{isMobile && <Folder size={16} />}<span>{project.name}</span></button>;
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <ProjectMenu>
@@ -317,7 +423,11 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                   setExpanded(project.id, true);
                   openIntake?.();
                 }}><MapTrifold size={15} />{t('生成知识图谱')}</ProjectItem>}
+                <ProjectItem onSelect={() => navigate('/xiaoyu?project=' + project.id + '&learning_view=path')}>{t('学习路径')}</ProjectItem>
                 <ProjectItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</ProjectItem>
+                <ProjectItem disabled={controls.pending} onSelect={() => void controls.archive(project.id, !project.is_archived)}>
+                  {t(project.is_archived ? '重新启用项目' : '归档项目')}
+                </ProjectItem>
                 {moveMenu}
                 <ProjectSeparator /><ProjectItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</ProjectItem>
               </ProjectContent>
@@ -350,9 +460,12 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                   </span>
                 </button>
               </li>}
-              {projectSessions.map(session => renderSession(session, {
-                active: !navigation?.graphActive && navigation?.activeBlockId === undefined && session.id === activeSessionId,
-              }))}
+              {subjects.flatMap(subject => [
+                (subject || subjects.length > 1) && <li key={'subject:' + subject} className="um-agent-section-label">{subject || t('未分区')}</li>,
+                ...projectSessions.filter(row => (row.subject || '') === subject).map(session => renderSession(session, {
+                  active: !navigation?.graphActive && navigation?.activeBlockId === undefined && session.id === activeSessionId,
+                })),
+              ])}
               {!openGraph && !projectSessions.length && <li className="um-agent-project-empty"><button data-session-new onClick={() => onNewInProject(project.id)}>{t('开始对话')}</button></li>}
             </ul></Collapse>
           </section>;
@@ -367,15 +480,19 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     <FormDialog open={renaming !== null} onOpenChange={open => { if (!open && !updating) setRenaming(null); }}>
       <DialogContent compact showClose={!updating}>
         <DialogHeader>
-          <DialogTitle className="text-lg">{t('重命名对话')}</DialogTitle>
-          <DialogDescription className="sr-only">{t('为此对话设置一个便于查找的名称。')}</DialogDescription>
+          <DialogTitle className="text-lg">{t(renaming?.subject ? '设置科目分区' : '重命名对话')}</DialogTitle>
+          <DialogDescription className="sr-only">{t(renaming?.subject ? '选择已有科目或输入新科目，留空移出分区。' : '为此对话设置一个便于查找的名称。')}</DialogDescription>
         </DialogHeader>
-        {renaming && <form onSubmit={async event => { event.preventDefault(); if (await update(renaming.session, { title: renaming.name.trim() })) setRenaming(null); }}>
-          <Input autoFocus aria-label={t('对话名称')} required maxLength={120} value={renaming.name} disabled={updating}
+        {renaming && <form onSubmit={async event => { event.preventDefault(); if (await update(renaming.session, renaming.subject ? { subject: renaming.name.trim() } : { title: renaming.name.trim() })) setRenaming(null); }}>
+          {renaming.subject && <datalist id="um-project-subjects">
+            {[...new Set(sessions.filter(row => row.projectId === renaming.session.projectId && row.subject).map(row => row.subject))].map(subject => <option key={subject} value={subject} />)}
+          </datalist>}
+          <Input autoFocus aria-label={t(renaming.subject ? '科目名称' : '对话名称')} required={!renaming.subject} maxLength={renaming.subject ? 60 : 120}
+            list={renaming.subject ? 'um-project-subjects' : undefined} placeholder={renaming.subject ? t('选择或输入科目，留空移出分区') : undefined} value={renaming.name} disabled={updating}
             className="mb-5" onChange={event => setRenaming({ ...renaming, name: event.target.value })} />
           <DialogFooter>
             <Button type="button" variant="outline" disabled={updating} onClick={() => setRenaming(null)}>{t('取消')}</Button>
-            <MorphButton type="submit" status={updating ? 'loading' : 'idle'} disabled={!renaming.name.trim()}
+            <MorphButton type="submit" status={updating ? 'loading' : 'idle'} disabled={!renaming.subject && !renaming.name.trim()}
               idleLabel={t('保存')} loadingLabel={t('保存中…')} />
           </DialogFooter>
         </form>}
@@ -400,7 +517,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           if (savingProject) return;
           setSavingProject(true);
           try {
-            const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId) : await controls.update(editing.id, editing.name, editing.instructions);
+            const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId, editing.conversationId, editing.folder) : await controls.update(editing.id, editing.name, editing.instructions);
             if (saved && (!saveFolder.current || await saveFolder.current())) closeProjectEditor();
           } finally { setSavingProject(false); }
         }}>
@@ -422,9 +539,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               </ul>}
               {controls.uploadProgress !== null && <SourceUploadProgress percent={controls.uploadProgress} />}
             </fieldset>}
-            {(!isMobile || editing.id !== undefined || initialInstructions || editing.instructions) &&
+            {editing.conversationId && <p className="mb-3 text-sm text-muted-foreground">{t('创建后，这段对话和原有讨论将移入新项目。')}</p>}
+            {editing.id === undefined && !isMobile && personalSpace && window.unimindDesktop?.projectFiles &&
+              <label><input type="checkbox" checked={!!editing.folder} disabled={controls.pending}
+                onChange={event => setEditing({ ...editing, folder: event.target.checked })} />{t('创建后选择并关联本地文件夹')}</label>}
+            {editing.id !== undefined &&
               <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>}
-            {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
+            {editing.id !== undefined && !isMobile && personalSpace && window.unimindDesktop?.projectFiles &&
               <ProjectFolderSettings ref={saveFolder} key={editing.id} projectId={editing.id} disabled={controls.pending || savingProject} />}
           </div>
           <footer>

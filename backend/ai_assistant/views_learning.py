@@ -38,6 +38,18 @@ class ProjectLearningView(APIView):
 
     def get(self, request, pk):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
+        if request.query_params.get('history') == 'plans':
+            from .services.state.project_state import unconfirmed_plan_ids
+            from users.feature_access import has_learning_feature
+            can_review = has_learning_feature(request.user, 'quiz.exam')
+            events = project.learning_events.filter(kind__in=['plan', 'accept', 'complete', 'reflection']).exclude(
+                pk__in=unconfirmed_plan_ids(project))
+            return Response([{'id': e.pk, 'created_at': e.created_at, 'plan': e.content.get('previous_plan'),
+                              'reflection': e.content.get('reason') if e.kind == 'reflection' else None,
+                              'goal': e.content.get('goal') or (e.content.get('summary') or {}).get('goal'),
+                              'outcome': e.content.get('outcome'), 'summary': e.content.get('summary') if can_review else None,
+                              'excluded': bool(e.content.get('exclude_from_recall'))}
+                             for e in events if e.kind in ('complete', 'reflection') or e.content.get('previous_plan')])
         if request.query_params.get('conversation_id'):
             conversation_id = serializers.UUIDField().run_validation(request.query_params['conversation_id'])
             if Conversation.objects.filter(conversation_id=conversation_id).exclude(user=request.user, project=project).exists():
@@ -55,7 +67,7 @@ class ProjectLearningView(APIView):
 
     def patch(self, request, pk):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
-        if request.data.get('action') not in ('pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'reminders', 'focus'):
+        if request.data.get('action') not in ('enable_planning', 'reflection', 'recall', 'pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'reminders', 'focus'):
             raise serializers.ValidationError('学习进展通过当前项目对话记录。')
         data = change_learning(project, request.data, language=request_language(request))
         data['knowledge'] = with_project_source_anchors(project, data['knowledge'])

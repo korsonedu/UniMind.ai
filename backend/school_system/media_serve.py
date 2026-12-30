@@ -146,7 +146,7 @@ def resolve_user_from_media_token(media_token: str, media_path: str):
 
 def media_serve(request, path):
     # 所有存储后端共用同一对象路径，必须在查询和签名前拒绝路径穿越。
-    if not _is_valid_media_path(path):
+    if not _is_valid_media_path(path) or path.startswith('task_answers/'):
         return HttpResponse(status=404)
     if not request.user.is_authenticated:
         try:

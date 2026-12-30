@@ -3,7 +3,7 @@ import { t } from '@/i18n';
 import type { Root, RootContent, Text } from 'mdast';
 import type { Components } from 'react-markdown';
 import type { Plugin } from 'unified';
-import type { ProjectSourceSummary, SourceAnchor, WorkbenchCitation } from '@/types/workbench';
+import type { ProjectSourceSummary, SourceAnchor, SourcePassage, WorkbenchCitation } from '@/types/workbench';
 import { AssetCitationLink, CitationPill, type AssetCitation } from './CitationPill';
 
 export function useGraphMentions(blocks?: readonly { id: number; shortTitle: string }[]) {
@@ -33,6 +33,9 @@ export interface WorkbenchCitationContextValue {
   projectId?: number;
   projectSources?: readonly ProjectSourceSummary[];
   onSelect: (anchor: SourceAnchor) => void;
+  ask?: (passage: SourcePassage, image?: string) => void;
+  passageQuestions?: { passage: SourcePassage; id: number; text: string }[];
+  revisit?: (id: number) => void;
 }
 
 export const WorkbenchCitationContext = createContext<WorkbenchCitationContextValue | null>(null);

@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from django.db import transaction
+from django.utils import timezone
 from django.db.models import Count, Q, Sum
 from rest_framework.exceptions import APIException, ValidationError
 
@@ -35,6 +37,22 @@ def prepare_practice_card(reservation, question_points, current_questions, paylo
             'question_points': [question_points[pk] for pk in question_ids], 'display': display}})
 
 
+def remaining_practice(user, binding, questions, positions):
+    from uuid import uuid4
+    ids = binding['question_ids']
+    if len(positions) == len(ids):
+        return None
+    points = binding.get('question_points') or [binding.get('point_id')] * len(ids)
+    pending = [i for i in range(len(ids)) if i + 1 not in positions]
+    remaining = [ids[i] for i in pending]
+    session = uuid4()
+    rows = [{'id': pk, **question_snapshot(questions[pk])} for pk in remaining]
+    PracticeSubmission.objects.create(user=user, session_id=session, answers_hash='', response={'ulr_practice': {
+        'source': binding['source'], 'question_ids': remaining, 'question_points': [points[i] for i in pending],
+        'display': _practice_display_fingerprint(rows)}})
+    return str(session)
+
+
 def validate_practice_card(user, binding, answers, request):
     from ai_assistant.services.ulr_capabilities import require_visible_practice_sources
     from quizzes.ai_workflow import validate_exam_answers
@@ -44,8 +62,10 @@ def validate_practice_card(user, binding, answers, request):
     if not source or source.response.get('engine') != 'ulr' or source.response.get('deleted'):
         raise ValidationError('原练习卡已失效，请重新准备。')
     question_ids = binding['question_ids']
-    if [int(row['question_id']) for row in answers] != question_ids or any(not (row.get('answer') or '').strip() for row in answers):
-        raise ValidationError('请按原练习卡提交全部题目的答案。')
+    if [int(row['question_id']) for row in answers] != question_ids:
+        raise ValidationError('请按原练习卡的题目顺序提交。')
+    if not any((row.get('answer') or '').strip() for row in answers):
+        raise ValidationError('请至少回答一道题。')
     questions = validate_exam_answers(user, answers, request=request, lock=True)
     points = binding.get('question_points')
     if points is None:
@@ -187,6 +207,7 @@ def question_result_payload(result: ExamQuestionResult) -> dict:
         'subjective_type': _snapshot_value(snapshot, question, 'subjective_type'),
         'options': _options_list(_snapshot_value(snapshot, question, 'options')),
         'user_answer': result.user_answer or '',
+        **({'answer_files': [entry['kind'] for entry in result.answer_manifest]} if result.answer_manifest else {}),
         'correct_answer': _snapshot_value(snapshot, question, 'correct_answer') if result.status == 'graded' else '',
         'analysis': _saved_result_analysis(snapshot, result.analysis) if result.status == 'graded' else '',
         'response_type': snapshot.get('response_type', ''),
@@ -247,13 +268,45 @@ def _kp_breakdown(results: list[dict]) -> list[dict]:
     ]
 
 
+@transaction.atomic
+def confirm_review(review, reviewer):
+    from users.permissions import is_platform_admin
+    from rest_framework.exceptions import PermissionDenied
+    from ai_assistant.services.facts.learning_tasks import sync_task_result
+    if not is_platform_admin(reviewer):
+        raise PermissionDenied()
+    current = type(review).objects.select_for_update().get(pk=review.pk)
+    if current.reviewed_at:
+        return
+    exam = QuizExam.objects.select_for_update().get(pk=current.result.exam_id)
+    result = exam.results.select_for_update().get(pk=current.result_id, status='graded')
+    if not 0 <= review.score <= result.max_score or result.score != current.original_score:
+        raise ValidationError('评分已变化或分数超出范围，请核对原答。')
+    review.reviewer, review.reviewed_at = reviewer, timezone.now()
+    review.save(update_fields=['reviewer', 'reviewed_at', 'score', 'feedback'])
+    result.score, result.feedback = review.score, review.feedback
+    result.is_correct = result.max_score > 0 and result.score / result.max_score >= .6
+    if result.score != current.original_score:
+        result.error_type, result.error_metadata = '', {}
+    result.save(update_fields=['score', 'feedback', 'is_correct', 'error_type', 'error_metadata'])
+    exam.total_score = exam.results.filter(status='graded').aggregate(total=Sum('score'))['total']
+    exam.save(update_fields=['total_score'])
+    sync_task_result(result, corrected=True)
+
+
 def exam_result_payload(exam: QuizExam, include_results: bool = True) -> dict:
-    results = list(exam.results.select_related('question__knowledge_point').order_by('position', 'id'))
+    results = list(exam.results.select_related('question__knowledge_point', 'practice_review').order_by('position', 'id'))
     return _exam_result_payload(exam, results, include_results)
 
 
 def _exam_result_payload(exam, results, include_results=True):
     payload_results = [question_result_payload(result) for result in results]
+    if include_results:
+        for row, result in zip(payload_results, results):
+            review = getattr(result, 'practice_review', None)
+            if review:
+                row['review'] = {'reviewed': bool(review.reviewed_at), 'reason': review.reason,
+                                 'original_score': review.original_score, 'original_feedback': review.original_feedback}
     graded = [item for item in payload_results if item['status'] == 'graded']
     total_score = sum(item['score'] for item in graded)
     max_score = sum(item['max_score'] for item in graded)

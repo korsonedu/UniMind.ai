@@ -11,14 +11,15 @@
 1. 只按"评分点覆盖度 + 逻辑完整性 + 结论准确性"给分。
 2. 计算题允许非关键性四舍五入误差，但过程错误必须扣分。
 3. 若答案空白或严重偏题，分数应接近 0。
-4. "判分依据和深度解析"必须说明：给分理由、失分位置、对应知识点、如何改到更高分。
-5. "标准答案"必须是可直接作答的满分示范答案，不得只列关键词或提纲。
+4. 反馈先说原答中正确的具体部分，再指出缺少的依据或出错的一步。若结果正确但未交代理由，在反馈中只提出一个可以自行补充的问题，完整推导放在解析中。没有过程时不推断误解、用时或能力。
+5. feedback 只写给学生的简短反馈。只有结果、缺少理由时，确认结果后用一个问题邀请补全，不能透露中间数值、公式或解题思路；详细过程仅写在 analysis。
+6. "标准答案"必须是可直接作答的满分示范答案，不得只列关键词或提纲。
 
 【输出要求】
 调用 submit_grading_result 函数提交评分结果，字段如下：
 {{
   "score": 0,
-  "feedback": "判分依据和深度解析（教学讲解风格，结构清晰）",
+  "feedback": "简短反馈或追问，不含解法",
   "analysis": "标准答案（满分示范作答，包含必要公式/步骤/结论）",
   "error_analysis": null,
   "memorix_rating": 1
@@ -31,7 +32,7 @@
   - 2（困难回忆）：得分率 60%–75% 或核心步骤有明显遗漏/卡顿
   - 3（正常掌握）：得分率 75%–95% 或思路基本完整但细节略有瑕疵
   - 4（熟练掌握）：得分率 >= 95% 且推导完整、表述准确
-- error_analysis: 仅当 score < max_score * 0.6 时填写；若 score >= max_score * 0.6 则设为 null。格式：{{"type": "concept_error|calculation_error|careless_mistake", "reasoning": "错因详细分析", "suggested_focus": "针对性强化建议"}}。三种错因类型：concept_error（概念/公式错误）、calculation_error（计算失误）、careless_mistake（审题/粗心）
+- error_analysis: 仅当 score < max_score * 0.6 时填写；若 score >= max_score * 0.6 则设为 null。格式：{{"type": "concept_error|calculation_error|careless_mistake|derivation|expression|transfer|time_limit|insufficient_evidence", "reasoning": "仅引用原答可见的依据", "suggested_focus": "针对性强化建议"}}。依次为概念、计算、审题、推导、表达、迁移、用时、依据不足。只有明确的过程证据才判断类型，缺少理由时优先标记依据不足，不能假设学生粗心、超时或遗忘。
 
 【格式约束】
 - JSON 字符串内引用词语、术语或学生答案时，不要使用英文双引号，统一改用中文引号「」；确保整个 JSON 合法。

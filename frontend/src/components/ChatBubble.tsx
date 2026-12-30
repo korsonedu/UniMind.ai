@@ -1,10 +1,15 @@
+import type { TeachingMarker } from '@/hooks/useAgentConversation';
+import { LessonRail } from './LessonRail';
 import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from './ui/dropdown-menu';
+import { saveChatExcerpts } from '@/lib/chatExcerpts';
+import { SentMaterials, type Origin } from './ChatMaterials';
 import { NoteAttachments } from '@/pages/notes/NoteMentions';
 import { ProjectSourceChip, type ProjectAttachment } from './workbench/ProjectSourceChip';
 import React, { useState, useCallback, useContext, useId, useMemo } from 'react';
-import { CaretDown, CheckCircle, Circle, Copy, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
+import { Star, CaretDown, CheckCircle, Circle, Copy, DotsThree, ArrowUUpLeft, PencilSimple, DotsSixVertical, Sparkle, ThumbsUp, ThumbsDown } from '@phosphor-icons/react';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useAgentReply } from '@/pages/xiaoyu/visuals/agentReplyContext';
 import { TouchMessageMenu } from './TouchMessageMenu';
@@ -18,7 +23,7 @@ import api from '@/lib/api';
 import { toast } from 'sonner';
 import { NoteSources } from '@/pages/notes/NoteSources';
 import { useSystemStore } from '@/store/useSystemStore';
-import type { WorkbenchCitation } from '@/types/workbench';
+import type { SourcePassage, WorkbenchCitation } from '@/types/workbench';
 import { CitationHighlightProvider, CitationPill, type AssetCitation } from './workbench/CitationPill';
 import { WorkbenchCitationContext, stripStreamingCitations, workbenchCitationMarkdown } from './workbench/workbenchCitations';
 
@@ -57,15 +62,17 @@ export interface ChatBubbleMessage {
   content: string;
   id?: number;
   _id?: string;
+  presenting?: boolean;
   timestamp?: string;
   feedback?: boolean | null;
-  metadata?: Record<string, unknown>;
+  metadata?: Record<string, unknown> & { lesson_step?: number | null };
 }
 
 interface ChatBubbleProps {
   children?: React.ReactNode;
   native?: boolean;
   graphDrag?: boolean;
+  teachingRequest?: boolean;
   msg: ChatBubbleMessage;
   onFeedbackSaved?: (messageId: number, feedback: boolean | null) => void;
   isUser: boolean;
@@ -94,6 +101,7 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
   generatedImages = false,
   native = false,
   graphDrag = false,
+  teachingRequest,
   markdownComponents,
 }) => {
   useLocale();
@@ -128,6 +136,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   const workbenchContext = useContext(WorkbenchCitationContext);
   const workbench = isUser || isThinking ? null : workbenchContext;
+  const lesson = !isUser ? msg.metadata?.ulp as TeachingMarker | undefined : undefined;
+  const source = lesson?.source;
+  const textbook = source && workbench?.projectSources?.find(row => row.id === source.sourceId &&
+    row.status === 'ready' && row.is_selected && Date.parse(row.updated_at) === Date.parse(source.updated));
   const citations = Array.isArray(msg.metadata?.workbench_citations) ? msg.metadata.workbench_citations as WorkbenchCitation[] : noCitations;
   const assets = Array.isArray(msg.metadata?.asset_citations) ? msg.metadata.asset_citations as AssetCitation[] : noAssetCitations;
   const citedMarkdown = useMemo(() => !isUser && !isThinking && !streaming
@@ -138,11 +150,22 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   const streamText = streaming && !isUser ? stripStreamingCitations(imageStream?.text ?? msg.content) : msg.content;
   const mobileReply = streaming && native && !isUser && readIsMobile();
+  const passage = (msg.metadata?.chat_materials as { passage?: SourcePassage })?.passage;
+  const original = passage && workbenchContext?.projectSources?.find(row => row.id === passage.sourceId &&
+    row.updated_at === passage.updated && row.status === 'ready');
   const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
   const showCopy = !isThinking && !streaming && !!msg.content.trim();
   const touch = window.matchMedia('(any-pointer: coarse)').matches;
-  const { selection } = useAgentReply();
-  const selectable = touch && showCopy && msg.id && selection?.ids ? msg.id : undefined;
+  const { selection, quoteMessage, revise, locate, markImportant, conversationId, projectId: chatProject } = useAgentReply();
+  const origin = (msg.metadata?.chat_materials as { origin?: Origin })?.origin;
+  const savingNote = React.useRef(false);
+  const saveExcerpt = async () => {
+    if (savingNote.current || !conversationId || !msg.id) return;
+    savingNote.current = true;
+    try { await saveChatExcerpts(conversationId, chatProject, [msg]); }
+    finally { savingNote.current = false; }
+  };
+  const selectable = showCopy && msg.id && selection?.ids ? msg.id : undefined;
   const checked = selectable && selection?.ids?.includes(selectable);
   const copyText = showCopy && !isUser ? stripStreamingCitations(msg.content) : msg.content;
   const showFeedback = showCopy && !isUser && !!msg.id;
@@ -187,6 +210,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
       )}
       <CitationHighlightProvider hoveredKey={hoveredCitationKey} onHoverChange={setHoveredCitationKey}>
         <div className={cn("flex flex-col max-w-[85%]", isUser ? "items-end" : "items-start")}>
+          {origin && locate && <button className="mb-1 text-xs text-muted-foreground hover:underline"
+            onClick={() => locate(origin.message, msg.metadata?.origin_conversation as string | undefined, origin.excerpt)}>
+            {t(origin.action === 'edit' ? '查看原问题' : origin.action === 'branch' ? '返回原句' : origin.action === 'reply' ? '查看讨论依据' : '查看原讲解')}
+          </button>}
           <TouchMessageMenu text={touch && showCopy ? copyText : undefined} messageId={msg.id}
             feedback={feedback} onFeedback={showFeedback ? handleFeedback : undefined}>
           <div onClickCapture={selectable ? event => {
@@ -234,7 +261,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                     ) : <StreamingText content={streamText} />}
                     {imageStream?.pending && <DarkroomImagePending />}
                   </>
-                ) : <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />}
+                ) : msg.id && !isUser && (lesson || (msg.metadata?.dsh_cards as { type: string }[] | undefined)?.some(card => card.type === 'storyboard'))
+                  ? <LessonRail message={msg.id} presenting={msg.presenting} saved={msg.metadata?.lesson_step}>
+                    <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />
+                  </LessonRail>
+                  : <MarkdownContent content={msg.content} components={isUser && markdownComponents?.strong ? { ...markdownComponents, strong: undefined } : markdownComponents} {...citedMarkdown} />}
               </div>
             )}
           </div>
@@ -249,8 +280,17 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {isUser && !!attachments?.length && <div className="mt-1.5 flex max-w-full flex-wrap justify-end gap-1.5">
             {attachments.map(source => <ProjectSourceChip key={source.id} source={source} />)}
           </div>}
+          {isUser && passage && (original && workbenchContext
+            ? <button className="block max-w-full truncate text-xs text-primary underline" onClick={() => workbenchContext.onSelect(passage)}>
+              {t('回到原文')} · {passage.quote || original.title}</button>
+            : workbenchContext?.projectSources && <small>{t('原资料已变化或不可用')}</small>)}
+          {isUser && <SentMaterials metadata={msg.metadata} />}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}
+          {source && workbench && (textbook ? <button className="my-1 max-w-full truncate text-xs text-primary hover:underline"
+            onClick={() => workbench.onSelect({ sourceId: source.sourceId, chunkId: source.chunkId, span: source.span, blockId: lesson.block })}>
+            {t('查看原文')} · {textbook.title} {source.locator}</button>
+            : workbench.projectSources && <small className="text-muted-foreground">{t('原资料已变化或不可用')}</small>)}
           {workbench && citations.length > 0 && (
             <div className="um-wb-citations w-full">
               <div className="inline-flex max-w-full flex-wrap items-center gap-2 rounded-full border border-border/70 bg-secondary/45 px-2.5 py-1 transition-colors hover:border-border">
@@ -322,11 +362,12 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
             : children}
 
           {/* Feedback row — 始终占位，hover 时显示，避免 layout shift */}
-          {touch ? messageTime : showCopy && <div className={cn(
+          {touch && messageTime}
+          {showCopy && (!touch || (revise && !selection?.ids)) && <div className={cn(
             "um-agent-feedback flex items-center gap-0.5 mt-0.5 h-7 text-muted-foreground transition-opacity duration-150",
             isUser && "pr-1",
           )}>
-            {messageTime}
+            {!touch && <>{messageTime}
             {!isUser && graphDrag && <span className="kb-reply-grip" title={t('拖到画布')}><DotsSixVertical size={16} /></span>}
             <CopyButton text={copyText} iconLabel={isUser ? t('复制') : t('复制回答')}
               label={<Copy aria-hidden="true" />} className="size-7 p-0 [&_svg]:size-4"
@@ -360,10 +401,30 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
               aria-pressed={feedback === false}
             >
               <ThumbsDown className="size-4" weight={feedback === false ? "fill" : "regular"} />
-            </button>
+            </button></>}
+            {markImportant && msg.id && !selectable && <button aria-label={msg.metadata?.important ? t('取消重要标记') : t('标为重要')}
+              aria-pressed={!!msg.metadata?.important} onClick={() => markImportant(msg.id!, !msg.metadata?.important)}>
+              <Star size={16} weight={msg.metadata?.important ? 'fill' : 'regular'} /></button>}
+            {revise && msg.id && !selectable && (isUser ?
+              <button aria-label={t('编辑问题')} onClick={() => revise(msg.id!, 'edit', msg.content)}><PencilSimple size={16} /></button>
+              : <DropdownMenu>
+                <DropdownMenuTrigger asChild><button aria-label={t('更多操作')}><DotsThree size={20} /></button></DropdownMenuTrigger>
+                <DropdownMenuContent align="start">
+                  <DropdownMenuItem onSelect={saveExcerpt}>{t('添加到笔记')}</DropdownMenuItem>
+                  {selection && <DropdownMenuItem onSelect={() => selection.start(msg.id!, false, true)}>{t('整理多轮讨论')}</DropdownMenuItem>}
+                  {!!msg.metadata?.ulp || teaching || teachingRequest
+                    ? <DropdownMenuItem onSelect={() => revise(msg.id!, 'explain', msg.content)}>{t('换一种讲法')}</DropdownMenuItem>
+                    : <DropdownMenuItem onSelect={() => revise(msg.id!, 'regenerate', msg.content)}>{t('重新生成')}</DropdownMenuItem>}
+                </DropdownMenuContent>
+              </DropdownMenu>)}
           </div>}
         </div>
       </CitationHighlightProvider>
+      {showCopy && !selectable && !!quoteMessage && <button type="button" aria-label={t('回复')}
+        className="um-agent-feedback mt-1 flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+        onClick={() => quoteMessage('> ' + copyText.slice(0, 240).replaceAll('\n', '\n> ') + '\n\n', msg.id)}>
+        <ArrowUUpLeft size={16} />
+      </button>}
     </div>
   );
 });

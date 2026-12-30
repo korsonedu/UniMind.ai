@@ -78,7 +78,7 @@ def stage_verification(tasks):
         stage = task['stage_id']
         questions = task['payload']['questions']
         keys = frozenset(task_prompt_hash(q) for q in questions if q.get('text'))
-        if not keys or len(results) != len(questions) or any(not item.user_answer.strip() for item in results):
+        if not keys or len(results) != len(questions) or any(not item.user_answer.strip() and not item.answer_manifest for item in results):
             continue
         previous[task['id']] = max(item.graded_at for item in results)
         if (row.exam.mastery_assistance or task['assistance']) != 'independent':
@@ -325,8 +325,10 @@ def project_context(user, conversation_id, *, message=None, private_probe_review
     from users.feature_access import has_learning_feature
     if data['status'] == 'preparing' and has_learning_feature(user, 'quiz.exam'):
         recent = ProjectLearningEvent.objects.filter(project__user=user, project__learning__status='completed',
-            kind='complete', content__has_key='summary').exclude(project_id=conversation.project_id)[:3]
-        if summaries := [event.content['summary'] for event in recent]:
+            kind='complete', content__has_key='summary').exclude(project_id=conversation.project_id).exclude(
+                content__has_key='exclude_from_recall').exclude(content__outcome='ended', content__has_key='outcome')[:3]
+        if summaries := [{**event.content['summary'], 'project_id': event.project_id, 'event_id': event.pk,
+                          'recorded_at': event.created_at.isoformat()} for event in recent]:
             data['recent_learning_outcomes'] = summaries
     if activity:
         data['viewed_activity'] = activity
@@ -418,12 +420,16 @@ def model_learning_data(project, user, *, language='zh-CN', current_message=None
 
 
 def compact_learning(data):
+    plan = data.get('plan') or {}
+    if plan.get('deadline') and plan['deadline'] < timezone.localdate().isoformat():
+        data['plan'] = {**plan, 'deadline': None}
     knowledge = data.get('knowledge', {})
     knowledge.pop('evidence', None)
     knowledge['nodes'] = [{'id': node['id'], 'title': node['title'], 'beliefs': node['beliefs'], 'learning_status': node['learning_status']} for node in knowledge.get('nodes', [])]
     if not data.get('memory_read'):
         data['tasks'] = data.get('tasks', [])[-15:]
-    data['events'] = data['events'][:5]
+    data['events'] = [item for item in data['events']
+                      if item['kind'] != 'recall' and not item['content'].get('exclude_from_recall')][:5]
     for event in data['events']:
         if event['source']:
             event['source']['text'] = event['source']['text'][:1000]

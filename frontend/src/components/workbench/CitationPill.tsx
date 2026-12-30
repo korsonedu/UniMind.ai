@@ -78,6 +78,10 @@ export function CitationPill({ citation, conversationId, projectId, projectSourc
     ...(citation.chunk_line != null && { chunkLine: citation.chunk_line }),
   };
   const sourceProjectId = projectId ?? projectSources?.[0]?.project_id;
+  if (projectSources && citation.source_updated_at && !projectSources.some(row =>
+    row.id === anchor.sourceId && row.status === 'ready' && Date.parse(row.updated_at) === Date.parse(citation.source_updated_at!))) {
+    return <span className="text-xs text-muted-foreground">{title} · {t('原资料已变化或不可用')}</span>;
+  }
   if (sourceProjectId != null && anchor.sourceId) {
     return <>
       <button type="button" className={pillClassName} ref={triggerRef} title={title}

@@ -81,7 +81,9 @@ export default function ProjectSections({ controls, onCreateProject, children }:
   });
   const groups = new Map(sections.map(section => [section.id, [] as ConversationProject[]]));
   const ungrouped: ConversationProject[] = [];
+  const archived = projects.filter(project => project.is_archived);
   for (const project of projects) {
+    if (project.is_archived) continue;
     const group = project.section_id === null ? ungrouped : groups.get(project.section_id);
     (group ?? ungrouped).push(project);
   }
@@ -138,6 +140,10 @@ export default function ProjectSections({ controls, onCreateProject, children }:
     <div className="um-project-section" {...dropZone(null)}>
       {sections.length > 0 && (ungrouped.length > 0 || dragging) && <div className="um-agent-section-label">{t('未分区')}</div>}
       {ungrouped.map(renderProject)}
+      {!!archived.length && <details>
+        <summary className="um-agent-section-label">{t('已归档项目')} · {archived.length}</summary>
+        {archived.map(renderProject)}
+      </details>}
     </div>
     <Dialog.Root open={!!editing} onOpenChange={open => { if (!open && !pending) setEditing(null); }}>
       <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog">

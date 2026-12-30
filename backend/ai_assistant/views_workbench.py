@@ -5,7 +5,7 @@ from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Length
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
@@ -31,7 +31,7 @@ from .services.facts.workbench_pdf_render import render_pdf_page
 from .services.runtime.workbench_grounding import active_sources, is_personal_space
 from .services.views.workbench_overview import extractive_overview, source_signature
 from .workbench_receipts import operation
-from .services.runtime.workbench_studio import artifact_note_markdown, generate_studio_artifact, grade_studio_quiz
+from .services.runtime.workbench_studio import artifact_note_markdown, grade_studio_quiz
 
 
 class ProjectWorkbenchView(APIView):
@@ -139,7 +139,7 @@ class ProjectStudioListView(ProjectStudioView):
             if receipt and receipt.result:
                 artifact = self.get_artifact(project, receipt.result['id'])
             else:
-                artifact = generate_studio_artifact(project, receipt=receipt, **serializer.validated_data)
+                return Response({'detail': '已停止新建闪卡，原有记录仍可查看。'}, status=status.HTTP_410_GONE)
         return Response(ProjectStudioArtifactSerializer(artifact).data, status=status.HTTP_201_CREATED)
 
 
@@ -371,14 +371,40 @@ class ProjectSourceDetailView(ProjectSourceView):
     def get(self, request, pk, source_id):
         source = get_object_or_404(self.sources(pk, with_alignment=True).prefetch_related('chunks'), pk=source_id)
         self.add_build_source_counts([source])
-        return Response(ProjectSourceDetailSerializer(source).data)
+        from .models import AIChatMessage, Conversation
+        data = ProjectSourceDetailSerializer(source).data
+        if source.reading_position.get('updated') == data['updated_at']:
+            data['reading_position'] = source.reading_position
+        conversations = Conversation.objects.filter(user=request.user, project_id=pk).values('conversation_id')
+        questions = AIChatMessage.objects.filter(user=request.user, bot__is_xiaoyu=True, role='user',
+            conversation_id__in=conversations, metadata__chat_materials__passage__sourceId=str(source.pk),
+            metadata__chat_materials__passage__updated=data['updated_at']).order_by('-pk')
+        data['questions'] = [{'id': row.pk, 'conversation_id': row.conversation_id, 'text': row.content[:180],
+                              'passage': row.metadata['chat_materials']['passage']}
+                             for row in questions.only('pk', 'content', 'conversation_id', 'metadata')[:50]]
+        return Response(data)
 
     def patch(self, request, pk, source_id):
         with transaction.atomic():
             source = get_object_or_404(self.sources(pk).select_for_update(), pk=source_id)
+            if request.data.get('action') == 'read':
+                updated = serializers.DateTimeField().run_validation(request.data.get('updated'))
+                if source.updated_at != updated or source.status != ProjectSource.Status.READY:
+                    return Response(status=409)
+                position = {'updated': ProjectSourceSummarySerializer(source).data['updated_at']}
+                if request.data.get('chunkId'):
+                    chunk = get_object_or_404(source.chunks, pk=serializers.IntegerField(min_value=1).run_validation(request.data['chunkId']))
+                    position['chunkId'] = chunk.pk
+                else:
+                    position['pageNumber'] = serializers.IntegerField(min_value=1, max_value=source.unit_count).run_validation(request.data.get('pageNumber'))
+                source.reading_position = position
+                source.save(update_fields=['reading_position'])
+                return Response(position)
             payload = ProjectSourcePatchSerializer(data=request.data)
             payload.is_valid(raise_exception=True)
             data = payload.validated_data
+            if data.get('is_primary'):
+                data['is_selected'] = True
             retry = data.pop('action', None) == 'retry'
             if retry:
                 self.require_personal_space()

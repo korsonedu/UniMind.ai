@@ -3,7 +3,7 @@ import { useDeferredDelete } from '@/components/ui/use-deferred-delete';
 import { CopyButton } from '@/components/ui/copy-button';
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowUpRight, Cards, Copy, Exam, Files, ListBullets, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowUpRight, Copy, Exam, ListBullets, NotePencil, Sparkle, Trash, TreeStructure } from '@phosphor-icons/react';
 import { toast } from 'sonner';
 import { t } from '@/i18n';
 import { MarkdownContent } from '@/components/MarkdownContent';
@@ -27,15 +27,14 @@ import { useIsMobile } from '@/lib/useIsMobile';
 import { WorkbenchKnowledgeTreePanel } from './WorkbenchKnowledgeTreePanel';
 import { WorkbenchCitationContext, workbenchCitationMarkdown } from './workbenchCitations';
 
-const creationCards = [
-  { kind: 'flashcards', icon: Cards, title: '记忆闪卡', description: '翻转问答闪卡，标记掌握情况' },
-] as const;
 const studioKindTitle = (kind: StudioKind) => ({ flashcards: '记忆闪卡', quiz: '出题自测', study_guide: '资料导读', briefing: '精华简报', faq: '核心问答' })[kind];
 
 type StudioView = { kind: 'knowledge-tree' } | { kind: 'artifact'; id: string };
 
-export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees, toolboxOpenRequest, onChooseSources, onAskXiaoYu, onOpenGraph, onOpenIntake }: {
+export function WorkbenchStudioPane({ projectId, requestedArtifact, onArtifactOpened, sources, selected, motherTrees, toolboxOpenRequest, onChooseSources, onAskXiaoYu, onOpenGraph, onOpenIntake }: {
   projectId: number;
+  requestedArtifact?: string;
+  onArtifactOpened?: () => void;
   sources: ProjectSourceSummary[];
   selected: ProjectSourceSummary[];
   motherTrees: ReturnType<typeof useWorkbenchMotherTrees>;
@@ -73,6 +72,17 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   const [navigation, setNavigation] = useState<{ request: number; view: StudioView | null }>({
     request: toolboxOpenRequest, view: null,
   });
+  useEffect(() => {
+    const artifacts = studio.list.data;
+    if (!requestedArtifact || !artifacts) return;
+    const frame = requestAnimationFrame(() => {
+      if (artifacts.some(row => row.id === requestedArtifact)) {
+        setNavigation({ request: toolboxOpenRequest, view: { kind: 'artifact', id: requestedArtifact } });
+      } else toast.error(t('成果已不可用'));
+      onArtifactOpened?.();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [requestedArtifact, studio.list.data, toolboxOpenRequest, onArtifactOpened]);
   const view = navigation.request === toolboxOpenRequest && !(isMobile && navigation.view?.kind === 'knowledge-tree') ? navigation.view : null;
   const scroll = useRef<HTMLDivElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
@@ -99,12 +109,6 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
   const artifact = view?.kind === 'artifact' ? studio.list.data?.find(row => row.id === view.id) : undefined;
   const linkedNote = useWorkbenchLinkedNote(projectId, artifact?.linked_note ?? null);
   const [savedArtifactId, setSavedArtifactId] = useState<string>();
-  const [createdArtifactId, setCreatedArtifactId] = useState<string>();
-  const createdRow = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (!createdArtifactId || view || scroll.current?.closest('[hidden]')) return;
-    createdRow.current?.scrollIntoView?.({ block: 'nearest' });
-  }, [createdArtifactId, view]);
   useEffect(() => {
     if (!savedArtifactId) return;
     const timer = window.setTimeout(() => setSavedArtifactId(undefined), 1100);
@@ -118,25 +122,10 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
     current === navigation ? { request: toolboxOpenRequest, view: null } : current);
   const rememberBankOpener = (opener: HTMLElement) => {
     bankOpener.current = opener;
-    // Leave any pending generation's result in the list while the question bank is open.
     openerId.current = undefined;
     setNavigation({ request: toolboxOpenRequest, view: null });
   };
-  const generateHint = selected.length ? undefined : t('请在资料源中勾选至少一份已就绪的资料。');
   const error = (cause: unknown, fallback: string) => toast.error(normalizeApiError(cause, fallback).message);
-  const generate = (kind: 'flashcards', opener?: HTMLButtonElement) => {
-    if (generateHint || studio.generate.isPending) return;
-    if (opener) setCreatedArtifactId(undefined);
-    studio.generate.mutate({ kind, regenerate: !opener, sourceIds: selected.map(source => source.id) }, {
-      onSuccess: row => {
-        if (opener) setCreatedArtifactId(row.id);
-        else setNavigation(current => current === navigation
-          ? { request: toolboxOpenRequest, view: { kind: 'artifact', id: row.id } }
-          : current);
-      },
-      onError: cause => error(cause, '生成失败，请重试。'),
-    });
-  };
   const deleteListRef = useRef<HTMLUListElement>(null);
   const deletion = useDeferredDelete(projectId, deleteListRef, studio.list.data?.map(row => row.id));
   const busy = studio.remove.isPending || studio.rate.isPending || studio.submitQuiz.isPending || studio.saveNote.isPending;
@@ -152,9 +141,6 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
       </button> : <h2 ref={title} tabIndex={-1}>{t('工具箱')}</h2>}
     </header>
     <div className="um-wb-studio-body" ref={scroll}>
-      {studio.generate.isPending && <p role="status" className={view ? 'um-wb-studio-status' : 'sr-only'}>
-        <Sparkle size={15} />{t('正在生成{0}…', { 0: t(studioKindTitle(studio.generate.variables.kind)) })}
-      </p>}
       {view?.kind === 'knowledge-tree' ? <WorkbenchKnowledgeTreePanel selected={selected} motherTrees={motherTrees}
         onOpenGraph={onOpenGraph} onOpenIntake={onOpenIntake} /> : artifact ? <>
         <div className="um-wb-artifact-heading"><h3>{artifactTitle}</h3>
@@ -178,8 +164,6 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
         {artifact.status === 'generating' ? <p role="status" className="um-wb-muted">{t('正在生成…')}</p>
           : artifact.status === 'failed' ? <div className="um-wb-note-editor">
             <p className="um-wb-error" role="alert">{artifact.error_message}</p>
-            {artifact.kind === 'flashcards' && <span title={generateHint}><button type="button" className="um-agent-button" disabled={!!generateHint || studio.generate.isPending}
-              onClick={() => generate('flashcards')}>{t('重新生成')}</button></span>}
           </div> : artifact.kind === 'flashcards' ? <FlashcardDeckView key={artifact.id}
             cards={artifact.structured_payload.cards} citations={artifact.citations} {...citationContext} saving={busy}
             onRate={(cardId, mastery) => studio.rate.mutate({ id: artifact.id, cardId, mastery }, {
@@ -234,23 +218,7 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
               <small>{t('将上传的题库/试卷资料 1:1 电子化，支持刷题、背题、模考与错题重刷')}</small>
             </button>
           </div>
-          {onChooseSources && generateHint ? <div className="um-wb-studio-action">
-            <button type="button" onClick={onChooseSources}>
-              <Files size={20} weight="duotone" aria-hidden="true" />
-              <strong>{sources.length ? t('选择资料') : t('添加资料')}</strong>
-              <small data-progress>{t('生成记忆闪卡')}</small>
-            </button>
-          </div> : creationCards.map(({ kind, title, description, icon: Icon }) => <div key={kind} title={generateHint} className="um-wb-studio-action">
-            <MorphButton id={`${id}-tool-${kind}`} type="button" className="um-wb-generate-button"
-              disabled={!!generateHint || studio.generate.isPending} animateWidth={false}
-              status={studio.generate.variables?.kind === kind && studio.generate.isPending ? 'loading' : 'idle'}
-              aria-describedby={generateHint ? `${id}-source-hint` : undefined}
-              onClick={event => generate(kind, event.currentTarget)} data-kind={kind}
-              idleLabel={<><Icon size={20} weight="duotone" aria-hidden="true" /><strong>{t(title)}</strong><small>{t(description)}</small></>}
-              loadingLabel={t('正在创建…')} />
-          </div>)}
         </div>
-        {generateHint && !onChooseSources && <p id={`${id}-source-hint`} className="um-wb-muted">{generateHint}</p>}
         <QuestionBankSection projectId={projectId} banks={questionBanks} onOpen={(bank, opener) => {
           rememberBankOpener(opener);
           setActiveBank(bank);
@@ -263,8 +231,6 @@ export function WorkbenchStudioPane({ projectId, sources, selected, motherTrees,
             : <ul ref={deleteListRef} className="um-wb-studio-list">{studio.list.data.map(row => <li key={row.id} data-reflow-row={row.id}>{deletion.pending?.id === row.id
               ? <DeferredDelete state={deletion.pending} onUndo={deletion.undo} />
               : <button id={`${id}-artifact-${row.id}`} type="button"
-              ref={createdArtifactId === row.id ? createdRow : undefined} data-motion-highlight={createdArtifactId === row.id || undefined}
-              onAnimationEnd={event => { if (event.animationName === 'um-highlight-arrival') setCreatedArtifactId(current => current === row.id ? undefined : current); }}
               onClick={event => openDetail({ kind: 'artifact', id: row.id }, event.currentTarget)}>
               <Sparkle size={15} /><span>{row.kind === 'quiz' && row.title === '靶向自测' ? t('出题自测') : row.title}
                 <small>{t(studioKindTitle(row.kind))}{row.status === 'generating' ? ` · ${t('生成中')}` : row.status === 'failed' ? ` · ${t('生成失败')}` : ''}</small></span><ArrowUpRight size={14} />

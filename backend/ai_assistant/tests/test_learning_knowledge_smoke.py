@@ -33,7 +33,11 @@ class LearningKnowledgeSmoke(APITestCase):
         self.nodes = [self.node('sequence', '顺序执行', [], '程序按顺序执行指令。'), self.node('branch', '条件分支', ['sequence'], '条件分支根据条件选择路径。')]
         self.version = knowledge_operation(self.project, {'action': 'save', 'title': '执行结构', 'nodes': self.nodes})
         self.turn('开始了解顺序与分支。')
-        self.bind()
+        proposed = self.bind()
+        self.assertFalse(proposed['plan'])
+        self.assertTrue(proposed['pending_plan'])
+        change_learning(self.project, {'action': 'accept', 'revision': proposed['revision']})
+        self.turn('按确认的计划开始练习。')
         self.client.force_authenticate(self.user)
 
     def node(self, key, title, parents, quote):
@@ -153,7 +157,7 @@ class LearningKnowledgeSmoke(APITestCase):
         self.assertEqual(pending.status_code, 200, pending.data)
         self.assertEqual(pending.data['knowledge']['probes'][0]['question'], probe['question'])
         self.assertNotIn(rubric, str(pending.data))
-        update = self.client.patch(url, {'action': 'reminders', 'enabled': False, 'revision': 1}, format='json')
+        update = self.client.patch(url, {'action': 'reminders', 'enabled': False, 'revision': pending.data['revision']}, format='json')
         self.assertEqual(update.status_code, 200, update.data)
         self.assertNotIn(rubric, str(update.data))
 

@@ -40,6 +40,7 @@ class StageSerializer(serializers.Serializer):
     id = serializers.RegexField(r'^[a-zA-Z0-9_-]{1,60}$')
     title = serializers.CharField(max_length=200)
     outcome = serializers.CharField(max_length=2000)
+    priority = serializers.ChoiceField(choices=['required', 'recommended', 'explore'], required=False)
     task = serializers.CharField(max_length=3000, allow_blank=True, default='')
     prerequisites = serializers.ListField(child=serializers.CharField(max_length=60), max_length=20, default=list)
     sources = serializers.ListField(child=serializers.CharField(max_length=60), max_length=10, default=list)
@@ -144,6 +145,8 @@ def progress_prepared(assistance, check=None, *, answer=None, committed=False):
 @transaction.atomic
 def change_learning(project, data, *, message=None, model=False, language='zh-CN', prepare_change=False, project_ticket=None):
     action = data.get('action')
+    if project.is_archived and action != 'recall':
+        raise ValidationError('请先重新启用已归档的项目。')
     if prepare_change:
         if not model or action not in ('plan', 'progress', 'pause', 'resume', 'complete', 'schedule'):
             raise ValidationError('只能准备模型提出的计划、进展或跟进。')
@@ -168,9 +171,25 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         raise LearningConflict()
     event = {'reason': str(data.get('reason', ''))[:2000]}
     review_at = data.get('review_at') if not model and action in ('reminders', 'complete') else None
-    if not state.planning_enabled:
+    if action == 'enable_planning' and not model:
+        state.planning_enabled = True
+    elif not state.planning_enabled:
         raise ValidationError('当前项目使用自由对话。')
-    if action == 'focus' and not model:
+    elif action == 'recall' and not model:
+        from django.shortcuts import get_object_or_404
+        event['outcome_id'] = serializers.IntegerField(min_value=1).run_validation(data.get('outcome_id'))
+        outcome = get_object_or_404(project.learning_events.select_for_update(), pk=event['outcome_id'],
+                                    kind='complete', content__has_key='summary')
+        event['excluded'] = serializers.BooleanField().run_validation(data.get('excluded'))
+        if event['excluded']:
+            outcome.content['exclude_from_recall'] = True
+        else:
+            outcome.content.pop('exclude_from_recall', None)
+        outcome.save(update_fields=['content'])
+    elif action == 'reflection' and not model:
+        event['reason'] = serializers.CharField(max_length=2000).run_validation(data.get('reason'))
+        event['goal'] = state.plan.get('goal') or project.name
+    elif action == 'focus' and not model:
         from django.shortcuts import get_object_or_404
         from ai_assistant.services.facts.learning_tasks import available_project_tasks
         task_id = serializers.UUIDField().run_validation(data.get('task_id'))
@@ -202,7 +221,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         known_sources = {item['id'] for item in state.resources}
         if any(not set(stage['sources']).issubset(known_sources) for stage in plan['stages']):
             raise ValidationError('计划只能引用当前项目实际读取过的来源。')
-        if data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
+        if (model and not state.plan) or data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
             state.pending_plan = {'plan': plan, 'reason': event['reason'], 'base_revision': state.revision}
             if plan.get('knowledge_path'):
                 from ai_assistant.services.state.knowledge.knowledge_path import owned_version
@@ -261,6 +280,9 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
             state.followup_at = state.resume_at if state.reminders_enabled else None
             state.followup_text = state.next_action
         elif action == 'complete':
+            if model:
+                raise ValidationError('请由学习者在学习路径中确认结束或达成目标。')
+            event['outcome'] = serializers.ChoiceField(choices=['ended', 'achieved']).run_validation(data.get('outcome', 'ended'))
             state.status = 'completed'
             _clear_followup(state)
             if state.reminders_enabled and review_at:
@@ -282,6 +304,8 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         if action == 'accept':
             event['previous_plan'] = state.plan
             state.plan = pending['plan']
+            if event['previous_plan'].get('goal') != state.plan['goal']:
+                state.feedback = ''
             ids = [s['id'] for s in state.plan['stages']]
             if state.current_stage not in ids:
                 state.current_stage = ids[0]
@@ -304,7 +328,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
                 'followup_at': state.followup_at.isoformat() if state.followup_at else None,
                 'resume_at': state.resume_at.isoformat() if state.resume_at else None,
                 'notice': '安排通过校验，将随本轮成功答复保存。请简短说明拟采用的安排。'}
-    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus') and state.pending_plan:
+    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning', 'reflection', 'recall') and state.pending_plan:
         state.pending_plan = {}
     state.revision += 1
     state.save()
@@ -381,6 +405,8 @@ def tool_operation(executor, name, arguments, *, prepare_change=False, project_t
             return data
         if arguments.get('action') != 'create':
             raise ValidationError('不支持的任务操作。')
+        if isinstance(arguments.get('definition'), dict) and 'submission' not in arguments['definition']:
+            raise ValidationError('请在 definition.submission 明确本题必交的成果类型和数量，再创建任务。')
         with transaction.atomic():
             state = ProjectLearning.objects.select_for_update().get(project=project)
             assert_learning_turn(project, message)

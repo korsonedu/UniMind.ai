@@ -1,3 +1,4 @@
+import { readRecovery, recoveryScope, saveTabDraft, tabDraft } from '@/lib/conversationRecovery';
 import { isInterestLearning } from '@/lib/learningPolicy';
 import { t, useLocale } from '@/i18n';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -34,7 +35,7 @@ import { queryKeys } from '@/lib/queryKeys';
 import { selectedReadySources, useWorkbenchSources } from '@/lib/workbenchApi';
 import { useProjectFolder } from '@/lib/useProjectFolder';
 import { isPersonalWorkspace, personalWorkbenchProjectId } from '@/lib/workbenchMode';
-import type { ProjectSourceList, SourceAnchor } from '@/types/workbench';
+import type { ProjectSourceList, SourceAnchor, SourcePassage } from '@/types/workbench';
 import type { ProjectMotherTreeSummary } from '@/types/motherTree';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { GraphBlockLinks } from '@/components/GraphBlockLinks';
@@ -114,7 +115,7 @@ export const XiaoYu = () => {
   }
   const openProjectGraph = useCallback((id: number, mode: 'project' | 'graph' = 'project') => {
     selectView(id, mode);
-    if (id !== projectId) void openProject(id, undefined, undefined, { prepareGraph: true });
+    if (id !== projectId) void openProject(id, undefined, undefined, { prepareGraph: mode === 'graph' });
   }, [openProject, projectId, selectView]);
   if (initError) return <div className="flex h-full flex-col items-center justify-center gap-3 p-4">
     <p role="status" className="text-sm text-muted-foreground">{t('小宇加载失败')}</p>
@@ -161,7 +162,7 @@ function ProjectLearningKnowledgeCanvas({ project, view, onBack, onProposal, onL
 }
 
 function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, enabled: boolean) {
-  const { chat } = useXiaoYuChat();
+  const { chat, openProject } = useXiaoYuChat();
   const [knowledgeView, setKnowledgeView] = useState<ProjectKnowledgeView>();
   const [scope, setScope] = useState(chat.projectId);
   if (scope !== chat.projectId) {
@@ -188,25 +189,36 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
     staleTime: 0,
     retry: false,
   });
-  const showTopics = enabled && isMobile && !chat.projectId && !chat.hasConversation && !chat.input.trim();
-  const recent = showTopics ? chat.sessions.filter(session => session.messages.length).reverse() : [];
-  const lesson = recent.find(session => session.projectId && latestTeaching(session.messages));
-  const resumeCourse = !lesson && progress?.find(course => !course.is_finished && course.last_position > 0);
-  const slots = resumeCourse ? 2 : 3;
-  const topics = lesson ? [lesson, ...recent.filter(session => session !== lesson).slice(0, 2)] : recent.slice(0, slots);
-  const starters = [SKILLS[6], SKILLS[7], SKILLS[11]].slice(0, slots - topics.length);
+  const showTopics = enabled && !chat.projectId && !chat.hasConversation && !chat.input.trim();
+  const user = useAuthStore(state => state.user?.id);
+  const saved = showTopics && user && chat.bot ? readRecovery(recoveryScope(user, chat.bot.id)) : null;
+  const draft = Object.entries(saved?.conversations ?? {}).filter(([id, row]) =>
+    id !== chat.conversationId && row.draft?.trim() && !chat.sessions.some(item => item.conversationId === id)
+  ).sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
+  const lastVisit = (session: typeof chat.sessions[number]) => Math.max(Date.parse(session.lastTime) || 0,
+    Date.parse(session.reading?.at || '') || 0,
+    session.conversationId && session.conversationId === saved?.lastConversationId
+      ? saved.conversations[session.conversationId]?.updatedAt || 0 : 0);
+  const recent = showTopics ? chat.sessions.filter(session => !session.isArchived && !session.projectArchived &&
+    (session.messages.length || session.messageCount)).sort((a, b) => lastVisit(b) - lastVisit(a)) : [];
+  const resumeCourse = showTopics && progress?.find(course => !course.is_finished && course.last_position > 0);
+  const topics = recent.slice(0, isMobile ? (resumeCourse ? 2 : 3) : 1);
   const props: Pick<AgentChatLayoutProps, 'workbench' | 'toolbarAction' | 'landingShortcuts'> = {
     workbench: knowledgeCanvas ? { canvas: knowledgeCanvas, canSend: true, renderEmpty: () => null } : undefined,
-    toolbarAction: !isMobile ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
-    landingShortcuts: showTopics ? (loadSession, fillPrompt) => (
-      <div className="um-mobile-topics scrollbar-none" role="group" aria-label={t('学习快捷入口')}>
+    toolbarAction: !isMobile && workspace.hasPath ? { icon: BookOpen, label: t('学习路径'), tooltip: t('在右侧查看学习路径'), onClick: workspace.openLearning } : undefined,
+    landingShortcuts: topics.length || resumeCourse || draft ? loadSession => (
+      <div className={isMobile ? 'um-mobile-topics scrollbar-none' : 'mt-4 flex justify-center text-sm text-muted-foreground'} role="group" aria-label={t('学习快捷入口')}>
+        {draft && <button type="button" className="mr-3" onClick={() => {
+          if (draft[1].projectId) void openProject(draft[1].projectId, draft[0]);
+          else chat.setConversationId(draft[0]);
+        }}>{t('恢复草稿')}</button>}
         {resumeCourse && <Link to={learningUrl(`/course/${resumeCourse.course}?view=video`, chat.projectId)}>
           <PlayCircle size={16} />{t('继续观看')}
         </Link>}
         {topics.map(session => {
           const title = latestTeaching(session.messages)?.metadata?.ulp?.title || session.label;
-          return <button key={session.id} type="button" aria-label={`${t('继续学习')} ${title}`} onClick={event => {
-            if (!latestTeaching(session.messages) || prefersReducedMotion() || !document.startViewTransition) return loadSession(session);
+          return <button key={session.id} className="inline-flex max-w-[75vw] items-center gap-1 hover:text-foreground" type="button" aria-label={`${t('继续学习')} ${title}`} onClick={event => {
+            if (!isMobile || !latestTeaching(session.messages) || prefersReducedMotion() || !document.startViewTransition) return loadSession(session);
             const origin = event.currentTarget.querySelector('span')!;
             origin.style.viewTransitionName = 'um-lesson';
             let target: HTMLElement | null;
@@ -220,17 +232,9 @@ function useXiaoYuLanding(workspace: ReturnType<typeof useLearningWorkspace>, en
               target?.style.removeProperty('view-transition-name');
             });
           }}>
-            <ClockCounterClockwise size={16} /><span>{title}</span>
+            <ClockCounterClockwise size={16} /><span className="truncate">{!isMobile && t('继续学习') + ' · '}{title}</span>
           </button>;
         })}
-        {starters.map(({ label, prompt }) => (
-          <button key={label} type="button" onClick={event => {
-            fillPrompt(t(prompt));
-            event.currentTarget.closest('.um-agent-mobile-dock')?.querySelector('textarea')?.focus({ preventScroll: true });
-          }}>
-            {t(label)}
-          </button>
-        ))}
       </div>
     ) : undefined,
   };
@@ -370,9 +374,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
   useEffect(() => {
     if (studying) closeLearningPath();
   }, [studying, closeLearningPath]);
-  const resumeChat = isMobile && !preferredView && chat.hasConversation;
-  const projectViewMode = studying ? 'ulp' : !resumeChat && preferredView !== 'chat' && (buildId || configuring || preferredView === 'graph') ? 'graph' : 'chat';
-  const showInitialIntake = !isMobile && preferredView !== 'chat' && !buildId && !chat.messages.length;
+  const projectViewMode = studying ? 'ulp' : preferredView === 'graph' ? 'graph' : 'chat';
   const boundBlockId = chat.learningActivity?.block_id;
   const legacyBlockId = !boundBlockId && projectViewMode === 'chat' ? matches.bySession.get(chat.activeSessionId ?? -1) : undefined;
   const legacySession = legacyBlockId === undefined ? undefined : matches.byBlock.get(legacyBlockId);
@@ -591,6 +593,21 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     setAnchor(null);
     openSidebar('project-sources');
   };
+  const syncedLesson = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (isMobile || !lesson?.source || !teachingMessage?.presenting || !query.data || syncedLesson.current === lesson.revision) return;
+    const { sourceId, updated, chunkId, span } = lesson.source;
+    const frame = requestAnimationFrame(() => {
+      syncedLesson.current = lesson.revision;
+      if (notesVisible || workspace.sidebar.visible || (sidebar.view && !sourcesVisible) ||
+          (sourcesVisible && anchor?.sourceId !== sourceId) || !selected.some(row =>
+            row.id === sourceId && Date.parse(row.updated_at) === Date.parse(updated))) return;
+      setAnchor({ sourceId, chunkId, span, blockId: lesson.block });
+      openSidebar('project-sources');
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [lesson, teachingMessage?.presenting, query.data, isMobile, notesVisible, workspace.sidebar.visible, sidebar.view,
+    sourcesVisible, anchor, selected, openSidebar]);
   const resourcesOpen = chatVisible || !!sidebar.view || workspace.sidebar.visible || notesVisible;
   function locateGraphSource(source: ProjectSourceList['sources'][number], target?: SourceAnchor) {
     setGraphSource({ id: source.id, title: source.title, blockId: target?.blockId,
@@ -627,10 +644,60 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     if (isMobile) closeSidebar();
   }, [buildId, selectView, projectId, isMobile, closeSidebar]);
   const mentions = useGraphMentions(blocks);
+  const [resourceParams, setResourceParams] = useSearchParams();
+  const [requestedArtifact, setRequestedArtifact] = useState<{ id: string; projectId: number }>();
+  useEffect(() => {
+    if (!inWorkbench || resourceParams.has('project') || Number(resourceParams.get('resourceProject')) !== projectId) return;
+    const frame = requestAnimationFrame(() => {
+      const sourceId = resourceParams.get('source');
+      const artifact = resourceParams.get('artifact');
+      const block = Number(resourceParams.get('block'));
+      if (sourceId) {
+        selectView(projectId, 'chat');
+        onSelect({ sourceId, chunkId: Number(resourceParams.get('chunk')) || undefined });
+      } else if (artifact) {
+        selectView(projectId, 'chat');
+        setRequestedArtifact({ id: artifact, projectId });
+        openSidebar('studio');
+      } else if (block) {
+        if (!buildId) return;
+        locateMention(block);
+      }
+      const next = new URLSearchParams(resourceParams);
+      for (const key of ['resourceProject', 'source', 'chunk', 'artifact', 'block']) next.delete(key);
+      setResourceParams(next, { replace: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [inWorkbench, resourceParams, projectId, onSelect, selectView, openSidebar, locateMention, buildId, setResourceParams]);
   const citationContext = {
+    ask: (passage: SourcePassage, image?: string) => {
+      const source = query.data?.sources.find(row => row.id === passage.sourceId);
+      if (!source) return;
+      setTurnSources([{ id: source.id, title: source.title, updated_at: source.updated_at, passage, image }]);
+      showChat();
+      if (isMobile) closeSidebar();
+      else requestAnimationFrame(() => document.getElementById(learningComposerId)?.focus());
+    },
+    passageQuestions: chat.messages.flatMap(row => {
+      const passage = (row.metadata?.chat_materials as { passage?: SourcePassage })?.passage;
+      return row.id && passage && row.role === 'user' ? [{ id: row.id, passage, text: row.content }] : [];
+    }),
+    revisit: (id: number) => {
+      showChat();
+      if (isMobile) closeSidebar();
+      setResourceParams(previous => { previous.set('message', String(id)); return previous; }, { replace: true });
+    },
     graph: !isMobile && buildId && tree?.status === 'COMPLETED' && !configuring && mentions ? { ...mentions, locate: locateMention } : undefined,
     readerAnchor: anchor, passages, onPassages: setPassages,
     onSelect, projectId, conversationId: chat.conversationId, projectSources: query.data?.sources,
+  };
+  type TurnSource = Pick<ProjectSourceList['sources'][number], 'id' | 'title' | 'updated_at'> & { passage?: SourcePassage; image?: string };
+  const sourceKey = inWorkbench && userId && chat.bot ? recoveryScope(userId, chat.bot.id) + ':' + intakeScope + ':sources' : '';
+  const [scope, setScope] = useState<{ key: string; sources: TurnSource[] }>();
+  const turnSources = scope?.key === sourceKey ? scope.sources : tabDraft<TurnSource[]>(sourceKey, []);
+  const setTurnSources = (sources: TurnSource[]) => {
+    setScope({ key: sourceKey, sources });
+    saveTabDraft(sourceKey, sources.length ? sources : undefined);
   };
   const getSources = useCallback(() => client.getQueryData<ProjectSourceList>(queryKeys.workbench.sources(projectId)), [client, projectId]);
   const getExtraPayload = useCallback(() => ({
@@ -689,7 +756,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       const enter = () => {
         if (!isCurrent()) return;
         chat.setSessions(prev => [...prev.filter(s => s.conversationId !== session.conversationId), session]);
-        chat.handleLoadSession(session, false, true);
+        chat.handleLoadSession(session, false, true, page.revision ?? 0);
         const key = `ulp-draft:${userId}:${projectId}:${page.unit}:${page.revision}`;
         const draft = sessionStorage.getItem(key);
         if (draft && latestTeaching(session.messages)?.metadata?.ulp?.revision === page.revision) {
@@ -851,7 +918,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
       inline={inline ? chat.hasConversation ? 'chat' : 'landing' : undefined}
       controls={chatEnabled ? controls : undefined} choices={!buildId && !setup?.initialBuild ? [intakeChoices, setIntakeChoices] : undefined} />;
   };
-  const intakeCanvas = project && (showGraphIntake || (showInitialIntake && !graphLookupPending && !graphLookupError))
+  const intakeCanvas = project && showGraphIntake
     ? (projectTitle: ReactNode, controls: ChatComposerControls) => <section className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-10 md:px-6 [&>section]:shrink-0">
       {showGraphIntake && configuring && buildId && (
         <Button variant="ghost" size="sm" className="absolute left-4 top-4" onClick={() => openGraph(buildId)}>
@@ -868,7 +935,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     ? <div className="flex flex-1 flex-col items-center justify-center gap-3 p-4" role="alert">
       <p>{t('项目暂时无法打开，请重试。')}</p>
       <Button variant="outline" onClick={() => { void workspace.query.refetch(); void motherTrees.list.refetch(); }}>{t('重试')}</Button>
-    </div> : graphLookupPending && (preferredView !== 'chat' || boundBlockId !== undefined) ?
+    </div> : graphLookupPending && (projectViewMode === 'graph' || boundBlockId !== undefined) ?
       <p className="p-4" role="status">{t('正在读取项目信息…')}</p> : undefined);
   const unitProject = workspace.project;
   const unitBuild = inWorkbench ? buildId : unitProject?.knowledge?.builder?.build_id;
@@ -927,6 +994,9 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
     {inWorkbench && sidebar.host && createPortal(<>
       <section id="sidebar-panel-project-sources" aria-labelledby="sidebar-tab-project-sources" role="tabpanel" className="um-right-panel-content um-wb-sidebar" hidden={sidebar.view !== 'project-sources'}>
         <WorkbenchSourcesPane key={projectId} projectId={projectId} query={query} activeAnchor={isMobile && !sourcesVisible ? null : anchor} folder={projectFolder} locate={locatedFile}
+          turnSources={turnSources.map(source => source.id)}
+          toggleTurnSource={({ id, title, updated_at }) => setTurnSources(turnSources.some(row => row.id === id)
+            ? turnSources.filter(row => row.id !== id) : [...turnSources, { id, title, updated_at }])}
           addOpen={addSourceOpen} setAddOpen={setAddSourceOpen}
           onSelect={target => {
             onSelect(target);
@@ -949,7 +1019,9 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           </div>
         </>}
         <div className={reading ? 'hidden' : 'contents'}>
-        <WorkbenchStudioPane key={projectId} projectId={projectId} sources={query.data?.sources ?? []} selected={selected} motherTrees={motherTrees}
+        <WorkbenchStudioPane key={projectId} projectId={projectId}
+          requestedArtifact={requestedArtifact?.projectId === projectId ? requestedArtifact.id : undefined}
+          onArtifactOpened={() => setRequestedArtifact(undefined)} sources={query.data?.sources ?? []} selected={selected} motherTrees={motherTrees}
           toolboxOpenRequest={sidebar.toolboxOpenRequest} onChooseSources={isMobile ? () => {
             if (query.data?.sources.length) openSources();
             else setAddSourceOpen(true);
@@ -994,8 +1066,18 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
         sidebarChat: !opening && !isMobile && !!buildCanvas && !dragExcerpt && tree?.status === 'COMPLETED',
         excerptCanvas: dragExcerpt && buildCanvas,
         onExcerptPointerDown: canDropExcerpt ? startExcerptDrag : undefined,
-        renderComposer: !isMobile && !activeBlock && (!buildId || chat.hasConversation) ? projectComposer : undefined,
-        onDraftSent: intakeCanvas ? showChat : undefined,
+        scope: turnSources.length ? {
+          sources: turnSources,
+          excerpt: turnSources.find(row => row.passage),
+          valid: turnSources.every(source => query.data?.sources.some(row =>
+            row.id === source.id && row.status === 'ready' && row.updated_at === source.updated_at)),
+          remove: id => setTurnSources(turnSources.filter(row => row.id !== id)),
+          restore: () => setTurnSources(turnSources),
+        } : undefined,
+        onDraftSent: () => {
+          if (turnSources.length) setTurnSources([]);
+          if (intakeCanvas) showChat();
+        },
         graphContext: graphBlock && [graphBlock.shortTitle, graphBlock.narrativeSummary].filter(Boolean).join(' · '),
         hideBefore: lesson?.module === 'verify' ? teachingMessage?.id : undefined,
         mobileLesson: lesson && {
@@ -1012,7 +1094,7 @@ function XiaoYuWorkspace({ workbenchProjectId, preferredView, selectView, openPr
           </div>
         ) : !isMobile && buildId ? <div className="shrink-0 px-3 pt-2"><Button variant="ghost" size="sm" onClick={showGraph}><ArrowLeft size={16} />{t('返回知识图谱')}</Button></div>
           : null,
-        renderEmpty: (onSend, canSend) => !isMobile && !activeBlock && !hasGeneralConversation && query.data && <WorkbenchOverviewBanner
+        renderEmpty: (onSend, canSend) => !isMobile && !activeBlock && !hasGeneralConversation && !!query.data?.selected_count && <WorkbenchOverviewBanner
           projectId={projectId} totalCount={query.data.total_count} selected={selected} canSend={canSend} onSend={onSend} />,
       } : landing.props.workbench} />
   </WorkbenchCitationContext.Provider>;
@@ -1029,7 +1111,7 @@ function XiaoYuConversation({ selectView, openProjectGraph, deleteReflow, onSele
   return <AgentChatLayout
     {...props} composerId={learningComposerId}
     appearance="native" layout="inline" enableNoteMentions inputTourClass="xiaoyu-input"
-    sidebar={props => <NativeSessionSidebar initialInstructions={chat.input} deleteReflow={deleteReflow} claimMenuRequest={props.claimMenuRequest}
+    sidebar={props => <NativeSessionSidebar projectFiles={props.projectFiles} deleteReflow={deleteReflow} claimMenuRequest={props.claimMenuRequest}
       sessions={props.sessions} activeSessionId={props.activeSessionId} thinkingIds={props.thinkingIds} unreadIds={props.unreadIds}
       onSelect={props.onLoadSession} onUpdate={props.onUpdateSession} onDelete={props.onDeleteSession}
       onNew={props.onNewConversation} botDisplayName={props.botDisplayName} projectControls={props.projectControls}

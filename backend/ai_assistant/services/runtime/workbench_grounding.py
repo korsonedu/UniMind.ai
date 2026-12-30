@@ -73,12 +73,12 @@ def active_sources(project, source_ids=None, *, error_field='workbench_source_id
     # Raw source metadata can include the entire transcript or pasted document.
     sources = list(sources.only(
         'id', 'project_id', 'user_id', 'title', 'source_type', 'source_url', 'summary',
-        'unit_count', 'course_id', 'companion_course_id', 'updated_at', 'external_key',
+        'unit_count', 'is_primary', 'course_id', 'companion_course_id', 'updated_at', 'external_key',
     ).annotate(
         video_platform=KeyTextTransform('platform', 'metadata'),
         video_id=KeyTextTransform('external_id', 'metadata'),
         video_part=KeyTextTransform('part', 'metadata'),
-    ).order_by('created_at', 'pk'))
+    ).order_by('-is_primary', 'created_at', 'pk'))
     if source_ids is not None and len(sources) != len(source_ids):
         raise ValidationError({error_field: '资料必须属于当前项目且已就绪。'})
     return sources
@@ -272,6 +272,30 @@ class WorkbenchGrounding:
                 scores[chunk.pk] / maximum + 0.35 * max(0, semantic.get(chunk.pk, 0))
             ))
         matches = [chunk for chunk in ranked if scores[chunk.pk] > 0 or semantic.get(chunk.pk, 0) >= 0.45]
+        # Compare editions of the same title only. Upload order does not imply publication order.
+        families = defaultdict(list)
+        requested = set()
+        for source_id in dict.fromkeys(chunk.source_id for chunk in matches):
+            title = Path(self.sources[source_id].title).stem
+            edition = re.search(r'第\s*(\d+)\s*版|((?:19|20)\d{2})\s*年?版', title)
+            if not edition:
+                continue
+            if edition[0] in query:
+                requested.add(source_id)
+            family = (title[:edition.start()] + title[edition.end():]).strip(' -_（）()')
+            if family:
+                families[family, edition.lastindex].append((int(edition[edition.lastindex]), source_id))
+        for versions in families.values():
+            if len(versions) > 1 and versions[0][0] < max(number for number, _ in versions):
+                newest = max(versions, key=lambda pair: pair[0])[1]
+                best = next(chunk for chunk in matches if chunk.source_id == newest)
+                matches.remove(best)
+                matches.insert(next(i for i, chunk in enumerate(matches) if chunk.source_id == versions[0][1]), best)
+        for preferred in ({key for key, row in self.sources.items() if row.is_primary}, requested):
+            best = next((chunk for chunk in matches if chunk.source_id in preferred), None)
+            if best:
+                matches.remove(best)
+                matches.insert(0, best)
         if include_unmatched and not matches:
             matches = [group[0] for group in self.chunks_by_source.values() if group]
         return matches[:RETRIEVAL_LIMIT]
@@ -358,6 +382,7 @@ class WorkbenchGrounding:
         key = f'{self.aliases[source.pk]}#C{chunk.chunk_index}'
         citation = {
             'cite_key': key, 'source_id': str(source.pk), 'source_title': source.title,
+            'source_updated_at': source.updated_at.isoformat(),
             'source_type': source.source_type, 'chunk_id': chunk.pk, 'chunk_index': chunk.chunk_index,
             'anchor_type': chunk.anchor_type, 'locator_label': chunk.locator_label,
             'heading': chunk.heading, 'quote': original.strip()[:300],
@@ -383,7 +408,7 @@ class WorkbenchGrounding:
         manifest = {
             pk: {
                 'alias': self.aliases[pk], 'source_id': str(pk), 'title': source.title,
-                'type': source.source_type, 'unit_count': source.unit_count,
+                'type': source.source_type, 'unit_count': source.unit_count, 'primary': source.is_primary,
                 'chunk_count': 0, 'headings': [],
             }
             for pk, source in self.sources.items()

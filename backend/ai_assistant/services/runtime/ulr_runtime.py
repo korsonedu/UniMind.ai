@@ -256,10 +256,15 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         emit({'type': 'thinking_stage', 'stage': 'tools'})
     source_context = task_context_data(user, chat_context, message, history_limit=0)
     turn_state = {}
-    history, history_window_evicted, referenced_source = scoped_history_window(
-        user, current, include_continuation=not task and not quick_qa,
-        include_workbench=True, recall_message=message, turn_state=turn_state,
-    )
+    origin = source_context.get('chat_materials', {}).get('origin', {})
+    only_original = origin.get('action') == 'reply' and origin.get('basis') == 'original'
+    if only_original:
+        history, history_window_evicted, referenced_source = [], False, None
+    else:
+        history, history_window_evicted, referenced_source = scoped_history_window(
+            user, current, include_continuation=not task and not quick_qa,
+            include_workbench=True, recall_message=message, turn_state=turn_state,
+        )
     citation_rows = list(source_context.get('note_citations', ()))
     latest_history = history[-1] if history else None
     continuation = latest_history[0].get('continuation') if latest_history else None
@@ -397,13 +402,18 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             cards.append(data_card('Saved evaluation' if english else '查看原作答与评阅',
                 [item('Graded items' if english else '已评阅得分', f'{score:g}/{maximum:g}')],
                 ('Open original task' if english else '打开原任务', href), provenance))
+    if only_original:
+        include_memory = False
+        turn_context.pop('memory', None)
+    if origin.get('action') == 'reply':
+        turn_context['instructions'].append(workbench_prompt('reply_original.txt' if only_original else 'reply_latest.txt'))
     memory_items = memory['items'] if include_memory else []
     if memory_items:
         turn_context['memory_items'] = memory_items
     course_visual = task_course_visual(user, chat_context, message)
     course_context = current.metadata.get('course_context')
     current_course_id = course_context['course_id'] if course_context else None
-    scoped_sources = source_context['notes'] or course_context
+    scoped_sources = source_context['notes'] or course_context or source_context.get('chat_materials')
     requests_options = bool(REQUESTS_OPTIONS.search(message))
     experiment_candidate = initial_group in ('authoring', 'interactive') and VISUAL_DEMO_REQUEST.search(message)
     artifact_candidate = image_request and bool(local_codex or xiaoyu_artifact_glm_key()) and not (
@@ -443,7 +453,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
             for block in question['content']
         ]}
     tool_transcript = []
-    local_practice = compile_practice_request(message) if not task and not source_context['notes'] else None
+    local_practice = compile_practice_request(message) if not task and not source_context['notes'] and not source_context.get('chat_materials') else None
     practice_request = not task and (
         (quick_qa and 'get_practice_questions' in quick_tools)
         or local_practice is not None or practice_card_request(message) is not None or (
@@ -466,10 +476,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         return text, [card], None, None, None, {}
     plan_action = plain_turn and bool(PLAN_ACTION.fullmatch(message.strip()))
     if plan_action and 'plan_learning_project' not in allowed_names:
-        text = ('This chat can outline a plan, but cannot save it or schedule reminders. Open a learning project to save it.'
-                if english else '这里可以接着讨论学习安排。要保存计划，请先进入已开启规划的学习项目。提醒需要单独开启。')
-        card = data_card('Learning project' if english else '学习项目', [],
-                         ('New learning project' if english else '新建学习项目', '/xiaoyu?new=project&planning=1'))
+        if project_id:
+            text = 'You can enable planning in this project.' if english else '可以在当前项目中制定学习路径，保留已有讨论和资料。'
+            target = ('Learning path' if english else '查看学习路径', f'/xiaoyu?project={project_id}&learning_view=path')
+        else:
+            text = 'You can keep this conversation when creating a project.' if english else '新建项目后可以接着这段讨论制定学习路径。'
+            target = ('New learning project' if english else '用这段对话新建项目', f'/xiaoyu?new=project&planning=1&from={current.conversation_id}')
+        card = data_card('Learning project' if english else '学习项目', [], target)
         return text, [{'tool': 'project_entry', **card}], None, None, None, {}
     if (plan_action or (resume and not inline)) and isinstance(snapshot, dict) and snapshot.get('pending_plan'):
         text = ('A plan is waiting for your review.' if english else '已有一份待确认的方案，请先查看并选择是否采用。')
@@ -492,7 +505,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                           and (name != CURRENT_COURSE_NAME or current_course_id is not None)
                           and (name != PRACTICE_NAME or practice_request)}
     local_program, local_instruction = None, None
-    if not task and not source_context['notes'] and not (course_context and course_context.get('workbench_project')):
+    if not task and not source_context['notes'] and not source_context.get('chat_materials') and not (course_context and course_context.get('workbench_project')):
         if CURRENT_COURSE_NAME in available_programs and (local_instruction := compile_current_course_locator(message)):
             local_program = CURRENT_COURSE_NAME
         elif PROGRAM_NAME in available_programs and (local_instruction := compile_named_course_locator(message)):
@@ -565,7 +578,7 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
     active_project = (focused_turn and isinstance(snapshot, dict) and snapshot.get('status') == 'active'
                       and snapshot.get('goal') and snapshot.get('next_action'))
     resume_project = resume and active_project
-    if (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
+    if not only_original and (resume_project or resolution or require_plan) and 'resolution' in memory and has_learning_feature(user, 'full.report'):
         from ai_assistant.services.state.sdtm.ulr_memory import scoped_conditions
         if conditions := scoped_conditions(memory):
             turn_context['memory'] = conditions
@@ -786,6 +799,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         check_active()
         if monotonic() >= deadline:
             raise ULRTurnUnavailable()
+        if only_original and name in ('recall_learning', 'read_learning_source'):
+            return json.dumps({'error': '本轮仅依据所选原话。'}, ensure_ascii=False)
         if quick_qa and (name not in quick_tools and name not in available_programs and name != 'find_learning_tools'
                          or name == KNOWLEDGE_TOOL and arguments.get('action') == 'probe'):
             return json.dumps({'error': '本轮未授权该学习操作。'}, ensure_ascii=False)
@@ -1160,7 +1175,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                   **({'error': event['error']} if event.get('error') else {})})
 
     def require_current_context():
-        require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
+        require_note_versions(user, current.bot_id, current.conversation_id, history_notes,
+                              temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
         if (((memory_items or 'memory' in turn_context) and not has_learning_feature(user, 'full.report'))
                 or ((memory_items or 'memory' in turn_context or project_change)
                     and context_memory(user, chat_context)['version'] != memory['version'])
@@ -1178,7 +1194,8 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
                 raise AIExecutionCancelled(exc) from exc
 
     def require_turn_sources():
-        require_note_versions(user, current.bot_id, current.conversation_id, history_notes)
+        require_note_versions(user, current.bot_id, current.conversation_id, history_notes,
+                              temporary_ids=current.metadata.get('chat_materials', {}).get('temporary_note_ids', ()))
         require_visible_course_sources(user, course_ids, project_id=project_id)
         require_current_transcript_sources(transcript_sources)
         require_visible_practice_sources(user, practice_sources, point_id=practice_point)

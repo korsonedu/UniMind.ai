@@ -44,6 +44,59 @@ class GeneralLearningTasksSmoke(APITestCase):
         with patch('quizzes.ai_workflow.AIService.grade_question', side_effect=ValueError('synthetic temporary failure') if failure else None, return_value=returned), self.captureOnCommitCallbacks(execute=True):
             run_exam_grading(self.user.pk, exam_id)
 
+    @override_settings(STORAGES={'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'}})
+    def test_image_submission_is_ordered_and_graded_with_the_answer(self):
+        import base64
+        import io
+        from PIL import Image
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        images = []
+        for brightness in (40, 120, 230):
+            buf = io.BytesIO()
+            Image.new('L', (16, 12), brightness).save(buf, 'JPEG')
+            images.append('data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode())
+        definition = {'prompt': '拍三张照片比较亮度。', 'response_type': 'performance', 'criteria': ['比较主体亮度']}
+        with self.assertRaises(ValidationError):
+            create_task(self.project, {**self.arguments, 'definition': {**definition, 'submission': {'text': 1}}})
+        task = create_task(self.project, {**self.arguments, 'definition': {**definition, 'submission': {'image': 3}}})
+        controls = task_data(task)['payload']['questions'][0]['controls']
+        self.assertEqual({c['kind']: c['required'] for c in controls}, {'text': 0, 'image': 3})
+        self.assertEqual(self.submit(task).status_code, 400)
+
+        def submit(photos):
+            with patch('quizzes.views_exam.dispatch_exam_grading'), self.captureOnCommitCallbacks(execute=True):
+                return self.client.post('/api/quizzes/submit-exam/', {'learning_task_id': str(task.pk),
+                    'submission_id': str(task.pk), 'image': [SimpleUploadedFile('shot.jpg',
+                        base64.b64decode(photo.split(',')[1]), content_type='image/jpeg') for photo in photos]}, format='multipart')
+
+        self.assertEqual(submit([*images[:2], 'invalid,YmFk']).status_code, 400)
+        exam_id = submit(images).data['exam_id']
+        self.assertEqual(submit(images).data['exam_id'], exam_id)
+        self.assertEqual(submit(images[::-1]).status_code, 409)
+        grade = {'score': 8, 'feedback': '图三较亮。', 'analysis': '比较主体细节。', 'memorix_rating': 3, 'error_analysis': None}
+        reply = {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [
+            {'function': {'name': 'submit_grading_result', 'arguments': json.dumps(grade)}}]}}]}
+        with patch('ai_engine.service.AIEngine.call_provider', return_value=reply) as model:
+            run_exam_grading(self.user.pk, exam_id)
+        parts = model.call_args.args[0][-1]['content']
+        self.assertEqual([p['image_url']['url'] for p in parts if p['type'] == 'image_url'], images)
+        url = f'/api/quizzes/exams/{exam_id}/'
+        detail = self.client.get(url).data
+        self.assertEqual(detail['results'][0]['answer_files'], ['image'] * 3)
+        self.assertEqual(detail['status'], 'completed')
+        self.assertNotIn(images[0], str(detail))
+        response = self.client.get(url + 'answer-files/0/')
+        self.assertEqual(b''.join(response.streaming_content), base64.b64decode(images[0].split(',')[1]))
+        # Cards created without a submission contract accept the same photos.
+        task = create_task(self.project, {**self.arguments, 'definition': {
+            'prompt': '拍三张照片比较亮度。', 'response_type': 'case', 'criteria': ['比较主体亮度']}})
+        self.assertEqual(submit(images).status_code, 202)
+        other = User.objects.create_user(username='other_synthetic')
+        CourseStudentStatus.objects.create(user=other, is_course_student=True)
+        self.client.force_authenticate(other)
+        self.assertEqual(self.client.get(url + 'answer-files/0/').status_code, 404)
+
     @override_settings(UNIMIND_LEARNING_RUNTIME='ulr')
     def test_old_task_needs_its_own_card_even_after_a_successful_reply_retry(self):
         task = create_task(self.project, self.arguments)
@@ -305,7 +358,8 @@ class GeneralLearningTasksSmoke(APITestCase):
             role='user', content='帮我准备学习任务。')
         context = {'message_id': message.pk, 'conversation_id': str(conversation.conversation_id), 'bot_id': bot.pk}
         name = 'manage_learning_tasks'
-        args = {**self.arguments, 'action': 'create', 'purpose': 'practice'}
+        args = {**self.arguments, 'action': 'create', 'purpose': 'practice',
+                'definition': {**self.arguments['definition'], 'submission': {'text': 1}}}
         executor = PlannerToolExecutor(self.user)
         executor.learning_context = context
         set_permitted_tools(executor, permitted_tools(self.user))

@@ -67,14 +67,15 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   const nextStage = stages.find(stage => stage.id === (guidance?.stage_id || project?.current_stage) && !completedStages.has(stage.id))
     || stages.find(stage => !completedStages.has(stage.id) && stage.prerequisites.every(id => completedStages.has(id)));
 
+  const hasPath = !!(project?.planning_enabled || (chat.projectId && sidebar.visible) || stages.length || project?.pending_plan.plan || tasks.length || params.has('learning_task') || params.has('learning_view'));
   useEffect(() => {
-    setAvailable(true);
+    setAvailable(hasPath);
     return () => setAvailable(false);
-  }, [setAvailable]);
+  }, [setAvailable, hasPath]);
 
   const deepTask = params.get('learning_task');
   const deepView = params.get('learning_view');
-  const overview = deepView === 'knowledge' || deepView === 'proposal' || deepView === 'path' ? deepView : null;
+  const overview = deepView === 'knowledge' || deepView === 'report' || deepView === 'proposal' || deepView === 'path' ? deepView : null;
   const explicitProject = params.has('project');
   const proposalRevision = project?.pending_plan.plan ? project.pending_plan.base_revision ?? project.revision : null;
   const diagnostic = [...tasks].reverse().find(task => task.purpose === 'diagnostic');
@@ -97,10 +98,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
   }
   const seenEvent = useRef<string | null>(null);
   useEffect(() => {
-    if (mobile || !autoOpen || !eventReady || event === seenEvent.current) return;
+    if (mobile || !autoOpen || !hasPath || !eventReady || event === seenEvent.current) return;
     seenEvent.current = event;
     open();
-  }, [mobile, autoOpen, eventReady, event, open]);
+  }, [mobile, autoOpen, hasPath, eventReady, event, open]);
 
   const deepReady = !explicitProject && !openingProject && !!chat.projectId && (!!deepTask || !!overview);
   const deepKey = deepReady ? `${chat.projectId}:${deepTask || ''}:${deepView || ''}` : null;
@@ -154,7 +155,10 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
     });
   };
   const afterPractice = (examId: number, taskId?: string) => {
-    if (chat.loading || openingProject || !chat.bot || sidebar.visible || document.hidden) return;
+    const pane = chat.scrollRef.current;
+    if (chat.loading || openingProject || !chat.bot || sidebar.visible || document.hidden || chat.input.trim()
+        || chat.readingBranch.current || pane?.querySelector('[data-board-review]') ||
+        (pane && pane.scrollHeight - pane.scrollTop - pane.clientHeight > 96)) return;
     if (project?.status === 'paused' || project?.status === 'completed') return;
     if (taskId && !tasks.some(task => task.id === taskId && task.is_current !== false && task.status !== 'unavailable')) return;
     chat.followNextReply();
@@ -203,7 +207,7 @@ export function useLearningWorkspace({ autoOpen = true }: { autoOpen?: boolean }
       setBusy(false);
     }
   };
-  return { mobile, afterPractice, sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
+  return { mobile, hasPath, afterPractice, sidebar, query, taskQuery, project, tasks, openingProject, completedStages, nextStage, allDone, view, show,
     openLearning: open, locateStage, clearStageFocus, openTask, backFromTask: () => {
       if (view.kind === 'task' && view.fromChat) sidebar.close();
       setView(previous => previous.kind === 'task' ? previous.back : previous);

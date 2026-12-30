@@ -25,6 +25,11 @@ def _current_user(project):
     return get_user_model().objects.filter(pk=project.user_id, is_active=True).first()
 
 
+def task_answer_hash(result):
+    text = result.user_answer.strip()
+    return _hash([text, result.answer_manifest] if result.answer_manifest else text)
+
+
 def task_question_hash(snapshot):
     return _hash({key: value for key, value in snapshot.items() if key != 'learning_task_id'})
 
@@ -49,6 +54,7 @@ def _personal_snapshot(task):
         'learning_task_id': str(task.pk), 'source_kind': 'personal_task',
         'response_type': task.definition['response_type'], 'criteria': task.definition['criteria'],
         'sources': task.definition.get('sources', []),
+        **({'submission': task.definition['submission']} if task.definition.get('submission') else {}),
         'label_source': 'objective_answer_key' if task.definition['response_type'] == 'objective' else 'model_rubric_grade',
     }
 
@@ -140,7 +146,7 @@ def verified_task_events(project, version_id, *, cutoff=None):
             'assistance': task.assistance, 'outcome': 'success' if success else 'failure',
             'score': result.score, 'max_score': result.max_score,
             'label_source': label_source, 'algorithm': ALGORITHM_VERSION,
-            'question_hash': task_question_hash(snapshot), 'answer_hash': _hash(result.user_answer.strip()),
+            'question_hash': task_question_hash(snapshot), 'answer_hash': task_answer_hash(result),
         }
         if any(check.get(key) != value for key, value in expected.items()):
             excluded += 1

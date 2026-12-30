@@ -142,6 +142,9 @@ def _within_request_budget(messages, tools, operation, max_tokens=0):
         text_messages.append({**message, 'content': parts})
     text_limit = (KNOWLEDGE_TREE_REQUEST_BUDGET_BYTES if operation in KNOWLEDGE_TREE_COLLECTORS
                   else DEFAULT_REQUEST_BUDGET_BYTES)
+    if operation == 'quizzes.grade_question' and any(isinstance(m.get('content'), list) for m in messages):
+        # A single submission can include the full answer, extracted document and transcript.
+        text_limit = 256 * 1024
     text_bytes = len(json.dumps([text_messages, tools], ensure_ascii=False).encode())
     return image_bytes <= 16 * 1024 * 1024 and text_bytes <= text_limit
 

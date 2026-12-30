@@ -15,7 +15,7 @@ def conversation_uses_notes(user, conversation_id):
     ).exists()
 
 
-def prepare_note_context(user, bot, conversation_id, message, note_ids=None, selection=''):
+def prepare_note_context(user, bot, conversation_id, message, note_ids=None, selection='', *, temporary_ids=()):
     if not apps.is_installed('notes'):
         return '', []
     from ai_assistant.models import AIChatMessage, Conversation
@@ -38,7 +38,7 @@ def prepare_note_context(user, bot, conversation_id, message, note_ids=None, sel
                 or any(type(pk) is not int or pk < 1 for pk in note_ids)):
             raise ValidationError('参考笔记必须是最多 30 项的 ID 列表。')
         note_ids = list(dict.fromkeys(note_ids))
-        if Note.objects.filter(user=user, pk__in=note_ids, deleted_at__isnull=True).count() != len(note_ids):
+        if Note.objects.filter(user=user, pk__in=note_ids, exclude_from_ai=False, deleted_at__isnull=True).count() != len(note_ids):
             raise ValidationError('参考笔记不存在或不可访问，请重新选择。')
         with transaction.atomic():
             conversation, _ = Conversation.objects.get_or_create(
@@ -51,19 +51,24 @@ def prepare_note_context(user, bot, conversation_id, message, note_ids=None, sel
                 for pk in note_ids
             ])
     else:
-        note_ids = list(references.order_by('id').values_list('note_id', flat=True))
+        note_ids = list(references.filter(note__exclude_from_ai=False).order_by('id').values_list('note_id', flat=True))
+
+    if temporary_ids:
+        note_ids = list(dict.fromkeys([*note_ids, *temporary_ids]))
+        if len(note_ids) > 30 or Note.objects.filter(user=user, pk__in=note_ids, exclude_from_ai=False, deleted_at__isnull=True).count() != len(note_ids):
+            raise ValidationError('参考笔记不存在或不可访问，请重新选择。')
 
     settings = NoteAISettings.objects.filter(user=user, enabled=True).first()
     if not settings and not note_ids and not selection:
         return '', []
-    available = Note.objects.filter(user=user, deleted_at__isnull=True)
+    available = Note.objects.filter(user=user, exclude_from_ai=False, deleted_at__isnull=True)
     if not settings:
         available = available.filter(pk__in=note_ids)
     understandings = {}
     valid_understandings = NoteUnderstanding.objects.none()
     if settings:
         valid_understandings = NoteUnderstanding.objects.filter(
-            note__user=user, note__deleted_at__isnull=True, epoch=settings.epoch, status='ready', version=F('note__version'))
+            note__user=user, note__exclude_from_ai=False, note__deleted_at__isnull=True, epoch=settings.epoch, status='ready', version=F('note__version'))
 
     terms = set(re.findall(r'[a-zA-Z0-9_]{2,}|[\u4e00-\u9fff]{2,}', message.lower()))
     for term in list(terms):

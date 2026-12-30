@@ -8,6 +8,7 @@ from .views import (
     SemanticMemoryListView, SemanticMemoryDeleteView,
     ActionCardInteractionView,
 )
+from .views_chat_materials import ChatDocumentView, ChatReferenceView
 from .views_share import MessageLinkView, shared_message
 from .views_recovery import ChatRequestStatusView
 from .views_dashboard import XiaoYuDashboardView
@@ -72,6 +73,8 @@ urlpatterns = [
     path('dsh/sessions/', DshSessionListView.as_view(), name='dsh-sessions'),
     path('dsh/session/<str:action>/', DshSessionView.as_view(), name='dsh-session'),
     path('dashboard/', XiaoYuDashboardView.as_view(), name='xiaoyu-dashboard'),
+    path('chat/document/', ChatDocumentView.as_view()),
+    path('chat/references/', ChatReferenceView.as_view()),
     path('chat/', AIChatView.as_view(), name='ai-chat'),
     path('chat/stream/', AIChatStreamView.as_view(), name='ai-chat-stream'),
     path('external-audio-snippet/', ExternalAudioSnippetView.as_view(), name='external-audio-snippet'),

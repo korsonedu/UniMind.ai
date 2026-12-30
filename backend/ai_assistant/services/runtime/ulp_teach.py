@@ -247,7 +247,9 @@ def teaching_content(turn):
 
 def teaching_marker(event):
     turn = event.content['turn']
+    anchor = event.content.get('source_anchor')
     return {'unit': event.content['unit'], 'revision': event.pk, 'block': turn['block'],
+            **({'source': anchor} if anchor and turn['module'] != 'verify' else {}),
             'title': turn['title'], 'module': turn['module'], 'transfer_title': turn.get('transfer_title')}
 
 
@@ -329,6 +331,9 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
     evidence = observation(current, intent, proposal, text)
     interrupted = ('project_dialogue' in state or proposal.get('interrupted')
                    or bool(state['history'] and state['history'][-1].get('interrupted')))
+    if evidence and evidence['condition'] == 'no_in_app_hint' and project.learning_events.filter(
+            pk=data['revision'], message__metadata__revisited=True).exists():
+        evidence.update(condition='assisted', checked=False)
     if interrupted and evidence and evidence['condition'] == 'no_in_app_hint':
         evidence.update(condition='unknown', checked=False)
     review = schedule_review(current, project.user_id, evidence, submitted_at)
@@ -346,6 +351,8 @@ def commit_teaching(project, state, current, data, plan, request_id, submitted_a
         'submitted_at': submitted_at.isoformat(),
         **({'content_check': proposal['content_check']} if 'content_check' in proposal else {}),
         'task_relation': relation, 'source_refs': state['used_sources'],
+        'source_anchor': current.get('source_anchors', {}).get(turn['block'])
+        if str(turn['block']) in state['used_sources'] else None,
         **({'criterion_status': proposal['criterion_status']} if 'criterion_status' in proposal else {}),
         **({'paused_task': held} if held else {}),
         **({'interrupted': True} if interrupted and (held or proposal['module'] == 'resume') else {}),

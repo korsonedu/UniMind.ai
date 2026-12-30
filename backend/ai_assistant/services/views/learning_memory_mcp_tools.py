@@ -18,7 +18,7 @@ from ai_assistant.services.runtime.learning_memory_oauth import digest as _diges
 from core.utils import get_content_institution
 from notes.awareness import after_note_save
 from notes.links import index_links
-from notes.models import Note, Tag
+from notes.models import Note, NoteRevision, Tag
 
 
 DUE_REVIEWS_TOOL = {
@@ -166,7 +166,7 @@ def run_get_knowledge_mastery(user, *, subject='', topic=''):
 
 
 def _personal_notes(user):
-    return Note.objects.filter(user=user, deleted_at__isnull=True).prefetch_related(
+    return Note.objects.filter(user=user, exclude_from_ai=False, deleted_at__isnull=True).prefetch_related(
         Prefetch('tags', queryset=Tag.objects.filter(user=user), to_attr='owned_tags'),
     )
 
@@ -352,7 +352,9 @@ def run_save_learning_note(user, grant, *, mode, title, content, request_id, not
             meta = existing.content or {}
             if meta.get('payload_digest') != payload_digest:
                 raise ValidationError('Request ID already used for different note payload')
-            saved_note = Note.objects.filter(pk=meta.get('note_id'), user=user).first()
+            saved_note = Note.objects.filter(pk=meta.get('note_id'), user=user, exclude_from_ai=False, deleted_at__isnull=True).first()
+            if not saved_note:
+                raise NotFound('目标笔记不存在或无权访问。')
             return {
                 'source': f"note:{meta['note_id']}",
                 'note_id': meta['note_id'],
@@ -366,9 +368,10 @@ def run_save_learning_note(user, grant, *, mode, title, content, request_id, not
             note = Note.objects.create(user=user, title=title.strip()[:200], content=content)
             _attach_tags(user, note, tags)
         else:
-            note = Note.objects.select_for_update().filter(pk=note_id, user=user, deleted_at__isnull=True).first()
+            note = Note.objects.select_for_update().filter(pk=note_id, user=user, exclude_from_ai=False, deleted_at__isnull=True).first()
             if not note:
                 raise NotFound('目标笔记不存在或无权访问。')
+            NoteRevision.snapshot(note)
             appended = f'{note.content.rstrip()}\n\n{content}' if note.content.strip() else content
             Note.objects.filter(pk=note.pk, user=user).update(
                 content=appended,

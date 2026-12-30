@@ -76,7 +76,7 @@ def _apply_memorix_status(user: User, question: Question, normalized_score: floa
     return status_obj
 
 
-def _grade_answer(question: Question, user_answer: Any, *, objective_only=False, language='zh-CN', ulr=False) -> Dict[str, Any]:
+def _grade_answer(question: Question, user_answer: Any, *, objective_only=False, language='zh-CN', ulr=False, answer_materials=()) -> Dict[str, Any]:
     max_score = question.get_max_score()
     correct_answer = question.correct_answer
     if question.q_type == 'objective':
@@ -92,6 +92,7 @@ def _grade_answer(question: Question, user_answer: Any, *, objective_only=False,
             language=language,
             question_text=question.text,
             user_answer=user_answer,
+            **({'answer_materials': answer_materials} if answer_materials else {}),
             correct_answer=correct_answer,
             q_type=question.q_type,
             max_score=max_score,
@@ -442,7 +443,17 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                 if practice_card:
                     graded['analysis'] = item.question_snapshot['ai_answer']
             else:
+                materials = ()
+                if item.answer_manifest:
+                    from ai_assistant.services.facts.task_answers import grading_materials
+                    if not personal_task:
+                        raise ValidationError('无法核验原作答任务。')
+                    try:
+                        materials = grading_materials(item)
+                    except Exception as exc:
+                        raise ValueError('作答材料读取或转换失败，请重试评阅。') from exc
                 graded = _grade_answer(question, item.user_answer or '', language=exam.ui_language,
+                                       **({'answer_materials': materials} if materials else {}),
                                        **({'ulr': True} if force_ulr else {}))
         except PermissionDenied as exc:
             _fail_pending_items(exam_id, str(exc))
@@ -471,6 +482,8 @@ def _grade_claimed_exam(user, exam, *, force_ulr):
                 if not locked or locked.status != 'pending':
                     continue
                 if personal_task:
+                    if locked.answer_manifest != item.answer_manifest or locked.user_answer != item.user_answer:
+                        raise ValidationError('评阅期间作答发生变化，请重新评阅。')
                     task_result_snapshot(current_task, locked)
                     question = personal_question(current_task.definition)
                 else:

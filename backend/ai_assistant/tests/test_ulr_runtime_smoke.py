@@ -633,7 +633,7 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
         response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': conversation_id,
             'request_id': str(uuid4()), 'message': '开计划'}, format='json')
         entry = async_to_sync(consume)(response)[-1]
-        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == '/xiaoyu?new=project&planning=1'
+        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == f'/xiaoyu?new=project&planning=1&from={conversation_id}'
         assert provider.call_count == 6
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 4
 
@@ -2130,7 +2130,9 @@ def test_ulr_practice_program_binds_the_exact_point_and_keeps_the_question_out_o
                     assert auth_client.post(submit_url, submission, format='json').data == submitted.data
                     assert auth_client.get(exam_url).data['total_score'] == 10
                     replay_dispatch.assert_not_called()
-            assert auth_client.get(recover_url).data == {'exam_id': exam_id, 'answers': [{'position': 1, 'answer': 'B'}]}
+            assert auth_client.get(recover_url).data == {
+                'exam_id': exam_id, 'answers': [{'position': 1, 'answer': 'B'}], 'assistance': 'unknown', 'continuation': None,
+            }
             assert QuizExam.objects.count() == 1
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == int(not rejected_before_card) + (5 if withdraw is None else 0)
 
@@ -2846,7 +2848,7 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
         functions = {tool['function']['name']: tool['function'] for tool in kwargs['tools']}
         assert functions.keys() == {'plan_learning_project', 'read_learning_source'}
         fields = functions['plan_learning_project']['parameters']['properties']
-        assert fields.keys() == args.keys() and fields['stages']['items']['properties'].keys() == stage.keys()
+        assert fields.keys() == args.keys() and fields['stages']['items']['properties'].keys() == stage.keys() | {'priority'}
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': 'plan', 'type': 'function', 'function': {'name': 'plan_learning_project', 'arguments': json.dumps(args)},
         }]}}]}
@@ -3022,7 +3024,7 @@ def test_ulr_project_task_is_committed_only_with_the_answer(auth_client, user, s
     ProjectLearning.objects.create(project=project, planning_enabled=True)
     conversation = Conversation.objects.create(user=user, bot=bot, project=project, conversation_id=uuid4())
     args = {'action': 'create', 'purpose': 'diagnostic', 'stage_id': '', 'title': '折现率起点小测', 'instructions': '先独立作答。',
-            'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'criteria': ['说明要求回报']}}
+            'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'submission': {'text': 1}, 'criteria': ['说明要求回报']}}
     body = {'bot_id': bot.pk, 'conversation_id': str(conversation.conversation_id), 'request_id': str(uuid4()),
             'message': '请给这个项目准备一个折现率起点小测任务。'}
     reject = True
@@ -3118,7 +3120,7 @@ def test_ulr_creates_a_recheck_after_reviewing_a_completed_stage_task(auth_clien
 
     create = {'action': 'create', 'purpose': 'recheck', 'source_task_id': str(task.pk), 'stage_id': 'reserve',
         'title': '准备金补救题', 'instructions': '先算准备金，再计算可贷金额。', 'definition': {
-            'prompt': '存款新增 200 元，准备金率是 20%，银行可贷出多少？', 'response_type': 'calculation',
+            'prompt': '存款新增 200 元，准备金率是 20%，银行可贷出多少？', 'response_type': 'calculation', 'submission': {'text': 1},
             'criteria': ['算出准备金和可贷金额'], 'reference_answer': '160 元。'}}
 
     def tool_call(name, call_id, arguments):
@@ -3252,7 +3254,7 @@ def test_ulr_strategy_receipt_binds_the_trial_from_the_completed_attempt(auth_cl
                 binding = {'strategy_use_id': receipts[0]['use_id']}
             return call('manage_learning_tasks', {'action': 'create', 'stage_id': 'topic', 'title': '折现率练习',
                 'instructions': '先独立作答。', **binding, 'definition': {
-                    'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'criteria': ['说明要求回报']}})
+                    'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'submission': {'text': 1}, 'criteria': ['说明要求回报']}})
         assert receipt['phase'] == 'prepared' and not project.learning_tasks.exists()
         return {'choices': [{'finish_reason': 'stop', 'message': {'content': '先理解要求回报，再打开学习任务。'}}]}
 

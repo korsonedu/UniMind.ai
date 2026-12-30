@@ -641,8 +641,23 @@ function installMenu(): void {
 }
 
 function installSecurity(): void {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-  session.defaultSession.setPermissionCheckHandler(() => false);
+  const allowRecording = (contents: Electron.WebContents | null, url: string) => {
+    const window = contents && BrowserWindow.fromWebContents(contents);
+    return !!window && mainWindows.has(window) && window.isFocused() &&
+      sameOrigin(sourceUrl, url) && sameOrigin(sourceUrl, contents.getURL());
+  };
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    if (permission !== 'media' || !details.isMainFrame || !('mediaTypes' in details) ||
+        details.mediaTypes?.length !== 1 || details.mediaTypes[0] !== 'audio' || !allowRecording(contents, details.requestingUrl)) {
+      return callback(false);
+    }
+    void dialog.showMessageBox(BrowserWindow.fromWebContents(contents)!, {
+      message: nt('允许使用麦克风录制作答？'), buttons: [nt('取消'), nt('允许')], cancelId: 0, defaultId: 0,
+    }).then(({ response }) => callback(response === 1 && !contents.isDestroyed() && allowRecording(contents, details.requestingUrl)),
+      () => callback(false));
+  });
+  session.defaultSession.setPermissionCheckHandler((contents, permission, origin, details) =>
+    permission === 'media' && details.mediaType === 'audio' && details.isMainFrame && allowRecording(contents, origin));
   app.on('web-contents-created', (_event, contents) => {
     contents.on('will-attach-webview', event => event.preventDefault());
   });

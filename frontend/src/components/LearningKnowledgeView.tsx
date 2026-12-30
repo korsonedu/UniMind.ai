@@ -3,7 +3,6 @@ import { getLocale, t, useLocale } from '@/i18n';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Link } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, FadersHorizontal, ListBullets, MapTrifold, TreeStructure } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { learningKey, type LearningKnowledge, type ProjectLearning } from '@/lib/projectLearning';
@@ -17,10 +16,10 @@ import { ProjectKnowledgeGraph } from './ProjectKnowledgeGraph';
 type Node = LearningKnowledge['nodes'][number];
 interface MapVersion { version_id: number; revision: number; title: string; nodes: Node[] }
 
-export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack, onProposal, onLocateStage, onOpenGraph, onOpenIntake }: {
+export function LearningKnowledgeView({ project, onEnablePlanning, selected, tasks, tasksLoading, onSelect, onStudy, onTask, onBack, onProposal, onLocateStage, onOpenGraph, onOpenIntake }: {
   project: ProjectLearning; selected: string; tasks: LearningTask[]; tasksLoading: boolean; onSelect: (id: string) => void;
   onStudy: (text: string, activity?: Record<string, unknown>) => void; onTask: (id: string) => void; onBack: () => void;
-  onProposal: () => void; onLocateStage: (stageId: string) => void;
+  onEnablePlanning: () => void; onProposal: () => void; onLocateStage: (stageId: string) => void;
   onOpenGraph?: (buildId: string) => void; onOpenIntake?: () => void;
 }) {
   const locale = useLocale();
@@ -136,7 +135,7 @@ export function LearningKnowledgeView({ project, selected, tasks, tasksLoading, 
         </button>}
         {onOpenIntake && <button type="button" className="um-agent-button" onClick={onOpenIntake}>{t('生成知识结构')}</button>}
       </div>
-      {!project.planning_enabled && <p>{t('当前是自由对话项目。采用学习范围需要')}<Link to="/xiaoyu?new=project&planning=1">{t('新建规划项目')}</Link>{t('。')}</p>}
+      {!project.planning_enabled && <button type="button" className="um-agent-button" onClick={onEnablePlanning}>{t('在当前项目制定学习路径')}</button>}
       {error && <p role="alert">{error}</p>}
     </div> : node ? <>
       <div className="um-work-knowledge-actions">

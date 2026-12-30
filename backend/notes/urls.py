@@ -10,6 +10,7 @@ urlpatterns = [
     path('items/', views.NoteListView.as_view()),
     path('course-replies/<int:message_id>/', views.CourseReplyNoteView.as_view()),
     path('items/<int:pk>/', views.NoteDetailView.as_view()),
+    path('items/<int:pk>/history/', views.NoteHistoryView.as_view()),
     path('items/<int:pk>/restore/', views.RestoreNoteView.as_view()),
     path('items/<int:pk>/export/', views.NoteExportView.as_view()),
     path('tags/', views.TagListView.as_view()),

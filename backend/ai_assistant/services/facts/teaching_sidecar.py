@@ -422,13 +422,13 @@ def overlapping_public_use(task, assigned_at, submitted_at):
 def record_task_outcome(task, result, event):
     if not task.strategy_use_id or result.status != 'graded':
         return
-    from ai_assistant.services.facts.learning_task_evidence import task_result_snapshot, task_label_source, task_question_hash, task_prompt_hash, _hash
+    from ai_assistant.services.facts.learning_task_evidence import task_result_snapshot, task_label_source, task_question_hash, task_prompt_hash, task_answer_hash
     use = validate_strategy_use(task.project, task.strategy_use_id)
     question = task_result_snapshot(task, result)  # Current permission and frozen-content revalidation.
     if event.project_id != task.project_id or event.kind != 'assessment' or event.content.get('result_id') != result.pk:
         raise ValidationError('教学观察与原任务结果不一致。')
     expected = {'task_id': str(task.pk), 'question_hash': task_question_hash(question),
-                'answer_hash': _hash(result.user_answer.strip()), 'assistance': task.assistance,
+                'answer_hash': task_answer_hash(result), 'assistance': task.assistance,
                 'score': result.score, 'max_score': result.max_score, 'label_source': task_label_source(task, result)}
     if any(event.content.get(key) != value for key, value in expected.items()):
         raise ValidationError('教学观察的原始证据已变化。')

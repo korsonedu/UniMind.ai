@@ -11,6 +11,8 @@ files:
   - desktop-update.json
 asar: true
 mac:
+  extendInfo:
+    NSMicrophoneUsageDescription: 用于你主动发起的学习任务录音作答。
   category: public.app-category.education
   target:
     - dmg

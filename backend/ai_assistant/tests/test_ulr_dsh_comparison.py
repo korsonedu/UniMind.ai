@@ -110,7 +110,7 @@ def test_ulr_and_dsh_course_source(auth_client, user, settings, tmp_path, live_s
                  'require_confirmation': True, 'plan': plan_candidate}
     task_request = '请给这个项目准备一个折现率起点小测任务。'
     task_args = {'action': 'create', 'purpose': 'diagnostic', 'stage_id': '', 'title': '折现率起点小测', 'instructions': '请独立作答。',
-                 'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'criteria': ['说明要求回报']}}
+                 'definition': {'prompt': '用自己的话解释折现率。', 'response_type': 'explanation', 'submission': {'text': 1}, 'criteria': ['说明要求回报']}}
     progress_request = '学习目标：我独立写出了折现率反映要求回报。'
     progress_args = {'revision': 0, 'observation': '用要求回报解释折现率', 'feedback': '解释了折现率的基本口径。',
                      'assistance': 'independent', 'strategy': '先说清口径，再比较反例', 'next_action': '比较一个反例'}

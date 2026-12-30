@@ -177,6 +177,8 @@ def task_review(user, task):
                 return {'status': 'unverified'}
         rows.append({
             'result_id': result.pk, 'question_excerpt': snapshot['text'][:240],
+            **({'attachments': [entry['kind'] for entry in result.answer_manifest],
+                'review_scope': '本次复盘仅提供附件类型和原评语，未重新读取附件。'} if result.answer_manifest else {}),
             'answer_excerpt': result.user_answer[:500], 'reference_excerpt': snapshot['correct_answer'][:180],
             'rubric_excerpt': snapshot['grading_points'][:180], 'feedback_excerpt': result.feedback[:180],
             'score': result.score, 'max_score': result.max_score, 'label_source': label_source,

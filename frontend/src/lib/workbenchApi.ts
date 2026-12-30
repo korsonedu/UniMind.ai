@@ -26,7 +26,7 @@ export async function uploadWorkbenchSources(projectId: number, files: File[], o
   return data.sources;
 }
 
-type SourcePatch = { title: string } | { is_selected: boolean } | { action: 'retry' };
+type SourcePatch = { is_primary: boolean } | { title: string } | { is_selected: boolean } | { action: 'retry' };
 export type SourceChange =
   | { type: 'upload'; files: File[]; onProgress: (percent: number) => void }
   | { type: 'import'; input: SourceImport }
@@ -66,6 +66,10 @@ export function useWorkbenchSources(projectId: number, showAlignments = false, a
       return showAlignments && sources?.some(source => source.status === 'ready') ? 30000 : false;
     },
   });
+}
+
+export function rememberReading(projectId: number, source: ProjectSourceDetail, position: { pageNumber: number } | { chunkId: number }) {
+  return api.patch(sourceUrl(projectId, source.id), { action: 'read', updated: source.updated_at, ...position });
 }
 
 export function useWorkbenchSourceDetail(projectId: number | undefined, sourceId: string, summary?: ProjectSourceSummary) {

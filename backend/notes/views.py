@@ -14,7 +14,7 @@ from .access import accessible_bot, notebook_ids
 from .awareness import after_note_save, enqueue, xiaoyu_bot
 from .exports import export_note, export_notebook
 from .links import index_links
-from .models import ConversationNoteReference, Note, Notebook, NoteLink, Tag, NoteAISettings, NoteUnderstanding
+from .models import ConversationNoteReference, Note, NoteRevision, Notebook, NoteLink, Tag, NoteAISettings, NoteUnderstanding
 from .serializers import NoteSerializer, NotebookSerializer
 
 
@@ -143,22 +143,60 @@ class NoteDetailView(PrivateNotesView, generics.RetrieveAPIView):
     def get_queryset(self):
         return Note.objects.filter(user=self.request.user).prefetch_related('tags')
 
-    @transaction.atomic
-    def patch(self, request, *args, **kwargs):
+    def post(self, request, *args, **kwargs):
+        from users.learning import confirm_ai_call, release_ai_call, reserve_ai_call
+        from .revise import revise
+
         note = self.get_object()
+        accessible_bot(request.user)
+        if note.deleted_at or note.exclude_from_ai or not note.content.strip():
+            raise serializers.ValidationError('这篇笔记目前不能交给小宇修改。')
+        if len(note.content) > 12000:
+            raise serializers.ValidationError('暂时支持修改 12000 字以内的笔记。')
+        if note.version != request.data.get('version'):
+            return Response({'detail': '笔记已更新，请重新打开。'}, status=status.HTTP_409_CONFLICT)
+        instruction = serializers.CharField(max_length=1000).run_validation(request.data.get('instruction'))
+        reservation = reserve_ai_call(request.user)
+        try:
+            content = revise(note.content, instruction)
+            with transaction.atomic():
+                accessible_bot(request.user)
+                response = self.save_change(note, {'content': content, 'version': note.version})
+                if response.status_code == status.HTTP_200_OK:
+                    confirm_ai_call(reservation)
+                    return response
+        except Exception:
+            release_ai_call(reservation)
+            raise
+        release_ai_call(reservation)
+        return response
+
+    def patch(self, request, *args, **kwargs):
+        return self.save_change(self.get_object(), request.data)
+
+    @transaction.atomic
+    def save_change(self, note, payload):
+        request = self.request
         if note.deleted_at:
             raise serializers.ValidationError('请先恢复笔记。')
-        if 'version' not in request.data:
+        if 'version' not in payload:
             raise serializers.ValidationError({'version': '保存时必须提供版本号。'})
-        serializer = self.get_serializer(note, data=request.data, partial=True)
+        serializer = self.get_serializer(note, data=payload, partial=True)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         version = data.pop('version')
+        if version != note.version:
+            return Response({'detail': '笔记已在其他位置更新，请重新加载。'}, status=status.HTTP_409_CONFLICT)
         tags = data.pop('tags', None)
         changed = Note.objects.filter(pk=note.pk, user=request.user, version=version, deleted_at__isnull=True).update(
             **data, version=F('version') + 1, updated_at=timezone.now())
         if not changed:
             return Response({'detail': '笔记已在其他位置更新，请保留本地内容后重新加载。'}, status=status.HTTP_409_CONFLICT)
+        if data.get('title', note.title) != note.title or data.get('content', note.content) != note.content:
+            NoteRevision.snapshot(note)
+        if data.get('exclude_from_ai'):
+            note.conversation_references.all().delete()
+            NoteUnderstanding.objects.filter(note=note).delete()
         note.refresh_from_db()
         if tags is not None:
             NoteSerializer.save_tags(note, tags)
@@ -182,6 +220,20 @@ class NoteDetailView(PrivateNotesView, generics.RetrieveAPIView):
                 deleted_at=timezone.now(), updated_at=timezone.now(), version=F('version') + 1)
             NoteUnderstanding.objects.filter(note=note).update(status='invalid', result={})
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class NoteHistoryView(PrivateNotesView, APIView):
+    def get(self, request, pk):
+        note = get_object_or_404(Note, pk=pk, user=request.user, deleted_at__isnull=True)
+        if 'version' not in request.query_params:
+            return Response(list(note.revisions.values('version', 'updated_at', 'title')))
+        version = serializers.IntegerField(min_value=1).run_validation(request.query_params['version'])
+        previous = get_object_or_404(note.revisions, version=version)
+        from difflib import unified_diff
+        old = [previous.title, *previous.content.split('\n')]
+        new = [note.title, *note.content.split('\n')]
+        changes = list(unified_diff(old, new, lineterm=''))[2:]
+        return Response({'title': previous.title, 'content': previous.content, 'changes': changes, 'current': note.version})
 
 
 class RestoreNoteView(PrivateNotesView, APIView):
@@ -229,7 +281,7 @@ class ReferencesView(PrivateNotesView, APIView):
             payload = ReferenceInputSerializer(data={**params.validated_data, 'note_ids': request.data.get('note_ids')})
             payload.is_valid(raise_exception=True)
             note_ids = list(dict.fromkeys(payload.validated_data['note_ids']))
-            if Note.objects.filter(user=request.user, pk__in=note_ids, deleted_at__isnull=True).count() != len(note_ids):
+            if Note.objects.filter(user=request.user, pk__in=note_ids, exclude_from_ai=False, deleted_at__isnull=True).count() != len(note_ids):
                 raise serializers.ValidationError({'note_ids': '笔记不存在、已删除或不属于你。'})
             conversation, _ = Conversation.objects.get_or_create(
                 conversation_id=conversation_id, defaults={'user': request.user, 'bot': bot})
@@ -246,7 +298,7 @@ class ReferencesView(PrivateNotesView, APIView):
             refs.delete()
             ConversationNoteReference.objects.bulk_create([
                 ConversationNoteReference(user=request.user, bot=bot, conversation=conversation, note_id=pk) for pk in note_ids])
-        return Response({'note_ids': list(refs.filter(note__deleted_at__isnull=True).order_by('note_id').values_list('note_id', flat=True))})
+        return Response({'note_ids': list(refs.filter(note__exclude_from_ai=False, note__deleted_at__isnull=True).order_by('note_id').values_list('note_id', flat=True))})
 
     def get(self, request):
         return self.handle(request)
@@ -287,6 +339,8 @@ class NoteAISettingsView(PrivateNotesView, APIView):
 class NoteLookupView(PrivateNotesView, APIView):
     def get(self, request):
         qs = Note.objects.filter(user=request.user, deleted_at__isnull=True)
+        if request.query_params.get('for_ai') == '1':
+            qs = qs.filter(exclude_from_ai=False)
         if 'ids' in request.query_params:
             raw = request.query_params['ids']
             values = raw.split(',') if raw else []
@@ -295,5 +349,5 @@ class NoteLookupView(PrivateNotesView, APIView):
         else:
             query = request.query_params.get('q', '').strip()[:300]
             if query:
-                qs = qs.filter(title__icontains=query)
+                qs = qs.filter(Q(title__icontains=query) | Q(content__icontains=query))
         return Response(list(qs.values('id', 'title', 'notebook', 'version')[:30 if 'ids' in request.query_params else 20]))

@@ -1,6 +1,7 @@
 import { flushLearningReceipts } from './lib/learningReceipts';
 import { activeWorkspace, navigateToWorkspace, spaceStorageKey } from '@/lib/activeWorkspace';
 import { companionProjectId, companionReturnHref } from '@/lib/companionVideo';
+import { recentVisit } from '@/lib/conversationRecovery';
 import { useXiaoYuChat } from '@/pages/xiaoyu/xiaoYuChatContext';
 import { getLocale, t, useLocale } from '@/i18n';
 import { saveLanguagePreference } from '@/lib/languagePreference';
@@ -105,7 +106,7 @@ const HomeRedirect = () => {
   let target = HOME_PATH;
   if (isNativePlatform() && userId) {
     const saved = getReturnTo(localStorage.getItem(resumeKey(userId)));
-    if (resumablePath.test(saved.split(/[?#]/, 1)[0])) target = saved;
+    if (recentVisit(Number(localStorage.getItem(resumeKey(userId) + ':time'))) && resumablePath.test(saved.split(/[?#]/, 1)[0])) target = saved;
   }
   return <Navigate to={target} replace />;
 };
@@ -248,7 +249,11 @@ const WorkspaceEntry = () => {
     params.delete('new');
     if (pathname.startsWith('/course/')) params.delete('t');
     const query = params.toString();
+    const remember = () => localStorage.setItem(resumeKey(userId) + ':time', String(Date.now()));
+    remember();
+    window.addEventListener('pagehide', remember);
     localStorage.setItem(resumeKey(userId), query ? `${pathname}?${query}` : pathname);
+    return () => window.removeEventListener('pagehide', remember);
   }, [native, pathname, search, userId]);
   useEffect(() => {
     if (useInstitutionStore.getState().loading) void fetchFeatures();

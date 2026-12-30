@@ -12,7 +12,7 @@ import { isInterestLearning } from '@/lib/learningPolicy';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { getProjectGraphState } from '@/lib/projectKnowledgeGraph';
 import { queryKeys } from '@/lib/queryKeys';
-import { playableLearningTask, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
+import { playableLearningTask, type LearningBuilderAtom, type LearningKnowledgeNode, type LearningKnowledgeVersion, type LearningResource, type LearningPlan, type LearningStage, type LearningTask, type ProjectLearning } from '@/lib/projectLearning';
 import type { PracticeResult } from '@/pages/xiaoyu/visuals/PracticeQuizCard';
 import { useAuthStore } from '@/store/useAuthStore';
 import type { DshCard } from './DshToolCard';
@@ -317,6 +317,13 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const workbenchCitations = useContext(WorkbenchCitationContext);
   const { project, query, taskQuery, tasks, openingProject, busy, view, show, sidebar,
     completedStages, nextStage, allDone, act, ask, locateStage, openTask, backFromTask, prefill, refresh, setupSample } = workspace;
+  const history = useQuery({
+    queryKey: ['learning-history', userId, project?.project_id, project?.revision],
+    enabled: !!project && view.kind === 'report' && sidebar.visible,
+    queryFn: ({ signal }) => api.get<{ id: number; created_at: string; plan?: LearningPlan; reflection?: string; goal?: string; outcome?: string;
+      excluded: boolean; summary?: { stages: { title: string; score: number | null; max_score: number | null }[] } }[]>(
+      '/ai/projects/' + project!.project_id + '/learning/?history=plans', { signal }).then(response => response.data),
+  });
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [hoveredStageKey, setHoveredStageKey] = useState<string | null>(null);
   const [highlightedStageKey, setHighlightedStageKey] = useState<string | null>(null);
@@ -465,7 +472,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
       <TreeStructure size={28} /><h2>{t('在项目中制定学习路径')}</h2>
       <p>{project && <>{t('当前项目使用自由对话。')} </>}{t('新建学习项目后，在对话里告诉小宇你想学什么。')}</p>
     </>}
-    <Link className={mobile && project ? 'um-agent-button' : 'um-agent-button um-agent-button-primary'} to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>
+    {project ? <button className="um-agent-button um-agent-button-primary" disabled={busy}
+      onClick={async () => { if (await act('enable_planning')) show('path'); }}>{t('在当前项目制定学习路径')}</button>
+      : <Link className="um-agent-button um-agent-button-primary" to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>}
     {!mobile && <>{knowledgeEntry}{studyEntry}</>}
     {project?.memory_connectors &&
       <LearningMemorySources key={`sources:${project.project_id}`} projectId={project.project_id} />
@@ -504,8 +513,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   };
   const serverNow = project.server_time ? Date.parse(project.server_time) : Number.NaN;
   const now = Number.isFinite(serverNow) ? serverNow : fallbackNow;
-  const nextReview = activeTasks.map(task => task.review_due_at).filter((date): date is string => !!date && Date.parse(date) > now).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-  const reviewAt = project.status === 'completed' && project.followup_at ? project.followup_at : nextReview || new Date(now + 3 * 86400000).toISOString();
+  const nextReview = project.reminders_enabled ? activeTasks.map(task => task.review_due_at).filter((date): date is string => !!date && Date.parse(date) > now).sort((a, b) => Date.parse(a) - Date.parse(b))[0] : undefined;
+  const reviewAt = project.status === 'completed' && project.followup_at ? project.followup_at : nextReview;
   const reminder = (report = false) => <label className="um-path-reminder">
     {t(report ? '到期主动提醒' : '主动提醒')}
     <Switch checked={project.reminders_enabled && (!report || project.status !== 'completed' || !!project.followup_at)} disabled={busy}
@@ -515,9 +524,10 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
   const task = tasks.find(item => item.id === taskId);
   const loadingTasks = project.planning_enabled && taskQuery.isPending;
   const report = view.kind === 'report';
+  const previousPlans = history.data?.flatMap(row => row.plan?.goal ? [{ id: row.id, plan: row.plan }] : []) || [];
   const startOnAccept = mobile && !stages.length;
   const statusLabel = proposal ? '待确认' : project.status === 'completed' ? '已结项'
-    : report ? '待结项' : project.status === 'active' ? '学习中' : project.status === 'paused' ? '已暂停' : '准备中';
+    : project.status === 'active' ? '学习中' : project.status === 'paused' ? '已暂停' : '准备中';
 
   return <section className="um-path-canvas" aria-label={t('学习路径画布')}>
     <div className="um-path-scroll" ref={scroll}>
@@ -536,7 +546,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
         {allDone && <button className="um-agent-button um-agent-button-primary" onClick={() => show('report')}>{t('查看学习成果报告')}<ArrowRight size={16} /></button>}
       </> : view.kind === 'knowledge' ?
         <LearningKnowledgeView project={project} selected={node} onSelect={selectNode} tasks={tasks} tasksLoading={loadingTasks} onStudy={ask} onTask={openTask}
-          onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage}
+          onEnablePlanning={() => void act('enable_planning')} onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage}
           onOpenGraph={onOpenKnowledgeGraph} onOpenIntake={onOpenKnowledgeIntake} />
       : <>
         <header className="um-path-overview">
@@ -548,16 +558,51 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
           {report && <p>{goal}</p>}
           {!proposal && (!report || !!stages.length) && <div className="um-path-progress">
             {!!stages.length && <strong>{progressLabel}</strong>}
-            {!report && (mobile ? knowledgeEntry : <button type="button" className="um-path-knowledge-button" onClick={() => show('knowledge')}>
-              <TreeStructure size={15} />{t('知识关系')}
-            </button>)}
+            {!report && <div className="flex flex-wrap items-center justify-end gap-1">
+              {mobile ? knowledgeEntry : <button type="button" className="um-path-knowledge-button" onClick={() => show('knowledge')}>
+                <TreeStructure size={15} />{t('知识关系')}
+              </button>}
+              {!allDone && ['active', 'paused'].includes(project.status) &&
+                <button type="button" className="um-path-knowledge-button" onClick={() => show('report')}>{t('学习成果')}</button>}
+            </div>}
             {!!stages.length && <progress value={completedStages.size} max={stages.length} aria-label={progressLabel} />}
           </div>}
         </header>
 
         {studyEntry}
         {report ? <>
-          <section className="um-path-block"><h3>{t('摸底与阶段成果')}</h3>
+          {nextStage && <section className="um-path-block">
+            <h3>{t('下一步')} · {nextStage.title}</h3>
+            <p>{nextStage.outcome}</p>
+            {nextStage.task && <p>{nextStage.task}</p>}
+          </section>}
+          <section className="um-path-block">
+            <h3>{t('我的判断')}</h3>
+            <form key={project.project_id} onSubmit={async event => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const reason = String(new FormData(form).get('reason')).trim();
+              if (reason && await act('reflection', { reason })) form.reset();
+            }}>
+              <textarea className="w-full rounded border p-2" name="reason" required maxLength={2000}
+                placeholder={t('哪些已经能独立完成？还有哪些疑问，或需要更正的判断？')} />
+              <button disabled={busy} className="um-agent-button">{t('保存我的判断')}</button>
+            </form>
+            {history.isError && <button onClick={() => void history.refetch()}>{t('重新读取历史记录')}</button>}
+            {history.data?.map(row => (row.reflection || row.summary) && <div key={row.id}>
+              <p>{new Date(row.created_at).toLocaleDateString(locale)} · {row.goal} · {row.reflection ||
+                t(row.outcome === 'achieved' ? '已达成目标' : row.outcome === 'ended' ? '提前结束' : '已结项')}</p>
+              {row.summary && <details><summary>{t('查看结项时的记录')}</summary>
+                {row.summary.stages.map((stage, index) => <p key={index}>{stage.title} · {stage.score == null
+                  ? t('暂无评分') : stage.score + '/' + stage.max_score}</p>)}
+                {row.outcome !== 'ended' && <button className="um-agent-button" disabled={busy}
+                  onClick={() => void act('recall', { outcome_id: row.id, excluded: !row.excluded })}>
+                  {t(row.excluded ? '允许新项目参考这条成果' : '新项目不再参考这条成果')}</button>}
+              </details>}
+            </div>)}
+          </section>
+          <section className="um-path-block"><h3>{t('系统判断与作答依据')}</h3>
+            {project.feedback && <p>{project.feedback}</p>}
             {assessed.filter(task => task.purpose === 'diagnostic').map(task => <TaskReview key={task.id} task={task} diagnostics openTask={openTask} />)}
             {!assessed.some(task => task.purpose === 'diagnostic') && <p>{t('本轮没有已评分的摸底小测。')}</p>}
             <ol className="um-path-summary-list">{stages.map(stage => {
@@ -567,8 +612,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               const independent = verification?.independent;
               const delayed = verification?.delayed;
               return <li key={stage.id}><span>{stage.title}
-                <small>{t(independent === 'passed' ? '独立验证通过' : independent === 'review' ? '独立作答待巩固' : '待独立验证')}
-                  · {t(delayed === 'passed' ? '延迟复测通过' : delayed === 'review' ? '复测待巩固' : '待延迟复测')}</small>
+                <small className="block text-muted-foreground">{t(independent === 'passed' ? '独立验证通过' : independent === 'review' ? '独立作答待巩固' : '待独立验证')}
+                  {delayed === 'passed' ? ' · ' + t('延迟复测通过') : delayed === 'review' ? ' · ' + t('复测待巩固') : ''}</small>
               </span><strong>{completedStages.has(stage.id) ? t('训练达标') : t(best ? '待巩固' : '暂无通过记录')}{best && ` · ${t('最佳')} ${best.summary!.total_score}/${best.summary!.max_score}`}</strong></li>;
             })}</ol>
           </section>
@@ -577,11 +622,19 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             {!!courses.length && <><h4>{t('回看课程与讲稿片段')}</h4><CourseLinks links={courses} /></>}
             <button className="um-agent-button" onClick={sidebar.openNotes}><NotePencil size={15} />{t('打开笔记')}</button>
           </section>
+          {!!previousPlans.length && <details className="um-path-settings">
+            <summary>{t('查看之前的目标和方案')}<CaretDown size={14} /></summary>
+            {previousPlans.map(({ id, plan }) => <section key={id} className="um-path-block">
+              <h3>{plan.goal}</h3>
+              {plan.deadline && <p>{t('原定期限')} · {plan.deadline}</p>}
+              {plan.stages.map(stage => <p key={stage.id}>{stage.title} · {stage.outcome}</p>)}
+            </section>)}
+          </details>}
           <section className="um-path-block"><h3><Clock size={16} />{t('间隔复习')}</h3>
-            <p>{nextReview || (project.status === 'completed' && project.followup_at) ? t('建议在 {0} 复测', { 0: new Date(reviewAt).toLocaleString(locale) }) : t('3 天后建议快速复测')}</p>
-            {reminder(true)}
+            <p>{reviewAt ? t('建议在 {0} 复测', { 0: new Date(reviewAt).toLocaleString(locale) }) : t('后续学习中遇到相关内容时再回顾。')}</p>
+            {reviewAt && reminder(true)}
             <p>{project.status !== 'completed' ? t('完成目标后，小宇会在新的学习项目中参考本次成果。')
-              : project.events.some(event => event.kind === 'complete' && event.content.summary) ? t('本次学习成果已归档，小宇会在后续学习项目中参考这些记录。')
+              : project.events.some(event => event.kind === 'complete' && event.content.summary) ? t('本次学习成果已保存，小宇会在后续学习项目中参考这些记录。')
               : t('阶段任务与反馈已保存在项目中，随时可以回来复盘。')}</p>
           </section>
         </> : <>
@@ -633,6 +686,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               }}>
                 <summary aria-current={isCurrent ? 'step' : undefined}>
                   <span className="um-path-stage-heading"><strong>{stage.title}</strong>
+                    {stage.priority && <small>{t({ required: '必须掌握', recommended: '建议了解', explore: '进一步探索' }[stage.priority])}</small>}
                     {!proposal && <small>{t(stageLabels[status])}</small>}
                   </span><CaretDown size={14} />
                 </summary>
@@ -651,6 +705,11 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                     node={item} multipleNodes={structuredNodes.length > 1} tree={tree}
                     onPractice={(atom, step) => ask(atomPracticePrompt(stage.title, step, atom),
                       { stage_id: stage.id, node_id: item.id, version_id: visibleVersionId })} />)}
+                  {isCurrent && (nextTask || nextFailure || project.teaching_guidance?.status === 'recheck') &&
+                    <button className="um-agent-button" disabled={busy} onClick={() => ask(
+                      t('先不做额外练习，继续讲「{0}」，遇到新例子时再检验我的理解。', { 0: stage.title }), { stage_id: stage.id })}>{t('先继续听讲')}</button>}
+                  {(proposal || !isCurrent) && <button className="um-agent-button" disabled={busy}
+                    onClick={() => ask(t('我想先试学「{0}」。请从一个具体例子开始，保留原来的学习安排。', { 0: stage.title }))}>{t('先试学')}</button>}
                   {stage.task && <section><h4>{t('学习与练习')}</h4><MarkdownContent content={stage.task} /></section>}
                   {(!!resources.length || !!anchors?.size || !proposal && !!recommended.length) && <section><h4>{t('课程与资料')}</h4>
                     {!proposal && <CourseLinks links={recommended} />}
@@ -695,8 +754,14 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
             {reminder()}
             {project.status === 'active' && <div className="um-path-actions">
               <button className="um-agent-button" disabled={busy} onClick={() => void act('pause')}>{t('暂停学习')}</button>
-              <button className="um-agent-button" onClick={() => show('report')}>{t(allDone ? '查看学习成果报告' : '提前结束学习')}</button>
             </div>}
+            {!allDone && ['active', 'paused'].includes(project.status) && <button className="um-agent-button" disabled={busy}
+              onClick={() => void act('complete', { outcome: 'achieved' })}>{t('确认已达成目标')}</button>}
+            {['active', 'paused'].includes(project.status) && <details className="um-path-setting-section">
+              <summary>{t('提前结束学习')}<CaretDown size={14} /></summary>
+              <button className="um-agent-button" disabled={busy || loadingTasks || taskQuery.isError}
+                onClick={() => void act('complete', { outcome: 'ended' })}>{t('确认结束学习')}</button>
+            </details>}
             {!!unassignedResources.length && <details className="um-path-setting-section">
               <summary>{t('项目资料')}<CaretDown size={14} /></summary>
               <div className="um-path-disclosure-items"><Materials resources={unassignedResources} /></div>
@@ -713,7 +778,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
     {(view.kind === 'path' || view.kind === 'proposal' || report) && <footer className="um-path-footer">
       {report ? <>
         {project.status === 'completed' ? <button className="um-agent-button" disabled={busy} onClick={() => void act('resume')}>{t('恢复继续学习')}</button> :
-          <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void act('complete', { review_at: reviewAt })}>{t(allDone ? '确认结项' : '确认结束学习')}<Check size={16} /></button>}
+          allDone && <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void act('complete', { outcome: 'achieved', review_at: reviewAt })}>{t('确认已达成目标')}<Check size={16} /></button>}
         <button className="um-agent-button" onClick={() => show('path')}>{t(project.status === 'completed' ? '回看路径明细' : '返回路径视图')}</button>
       </> : proposal ? <>
         <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void (startOnAccept ? acceptAndStart() : act('accept'))}>
@@ -725,7 +790,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
         : project.status === 'paused' ? <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void act('resume')}>{t('恢复学习')}<ArrowRight size={16} /></button>
         : nextStage ? <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void continueStage()}>
           {stageLabel}<ArrowRight size={16} /></button>
-        : pendingDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => openTask(pendingDiagnostic.id)}>{taskAction(pendingDiagnostic, '打开摸底小测')}<ArrowRight size={16} /></button>
+        : pendingDiagnostic ? <><button className="um-agent-button" onClick={() => ask(t('跳过摸底，根据已有信息制定学习计划，等我确认。'))}>{t('跳过摸底')}</button><button className="um-agent-button um-agent-button-primary" onClick={() => openTask(pendingDiagnostic.id)}>{taskAction(pendingDiagnostic, '打开摸底小测')}<ArrowRight size={16} /></button></>
         : latestDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => generatePath(latestDiagnostic)}>{t('生成学习路径')}<ArrowRight size={16} /></button>
         : <button className="um-agent-button um-agent-button-primary" disabled={!!plannedGoal && (loadingTasks || taskQuery.isError)} onClick={() => plannedGoal
           ? ask(t('请根据这个项目的目标和已有学习记录，帮我确定起点和学习路径。')) : prefill(t('我想系统学习'))}>

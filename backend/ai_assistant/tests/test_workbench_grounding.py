@@ -142,7 +142,8 @@ def test_cross_source_citations_in_history_and_done(
     ]
     assert citations[0] == {
         'cite_key': 'S1#C0', 'index': 1, 'source_id': str(pdf.source_id),
-        'source_title': pdf.source.title, 'source_type': 'pdf', 'chunk_id': pdf.pk, 'chunk_index': 0,
+        'source_title': pdf.source.title, 'source_updated_at': pdf.source.updated_at.isoformat(),
+        'source_type': 'pdf', 'chunk_id': pdf.pk, 'chunk_index': 0,
         'anchor_type': 'page', 'locator_label': 'P.7', 'heading': '', 'quote': pdf.content,
         'page_number': 7, 'slide_number': None, 'start_seconds': None, 'end_seconds': None, 'companion_url': None,
     }
@@ -398,7 +399,7 @@ def test_workbench_manifest_reads_chunk_metadata_only(project):
 
     assert manifest == [{
         'alias': 'S1', 'source_id': str(source.pk), 'title': '讲义', 'type': 'text',
-        'unit_count': 2, 'chunk_count': 3, 'headings': ['存款创造', '准备金'],
+        'unit_count': 2, 'primary': False, 'chunk_count': 3, 'headings': ['存款创造', '准备金'],
     }]
     assert len(queries) == 1
     assert '"content"' not in queries[0]['sql'] and '"metadata"' not in queries[0]['sql']

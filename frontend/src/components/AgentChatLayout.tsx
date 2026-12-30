@@ -1,10 +1,16 @@
+import { toast } from 'sonner';
 import { flushSync } from 'react-dom';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ChatBranch, ChatConcept, ExcerptActions, type Excerpt } from './ChatBranch';
+import { useChatMaterials } from '@/hooks/useChatMaterials';
+import type { Origin } from './ChatMaterials';
 import { QueuedMessages } from '@/components/QueuedMessages';
 import { focusComposerInput } from '@/lib/composerFocus';
 import { getLocale, t, useLocale } from '@/i18n';
 import { UniMindBrandMark } from '@/components/MobileNavPrimitives';
 import { XiaoYuComposerMark } from '@/components/XiaoYuComposerMark';
+import { recoveryScope, saveTabDraft, tabDraft } from '@/lib/conversationRecovery';
+import { useAuthStore } from '@/store/useAuthStore';
 import { activeWorkspace } from '@/lib/activeWorkspace';
 import { useNoteMentions } from '@/pages/notes/useNoteMentions';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
@@ -13,12 +19,13 @@ import { Button } from '@/components/ui/button';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { ArrowLeft, PaperPlaneTilt, Spinner, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown, PencilSimpleLine } from '@phosphor-icons/react';
+import { ArrowLeft, PaperPlaneTilt, Spinner, Stop, Queue, ArrowCounterClockwise, Lightbulb, ClockCounterClockwise, Trash, Sparkle, Plus, ArrowUp, ArrowDown, MagnifyingGlass, Folder, Check, CaretDown, PencilSimpleLine } from '@phosphor-icons/react';
 import api from '@/lib/api';
 import { MOTION_SPRING, prefersReducedMotion } from '@/lib/motion';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { cn } from '@/lib/utils';
 import { useTypewriter } from '@/hooks/useTypewriter';
+import { highlightExcerpt, locateExcerpt, saveChatExcerpts } from '@/lib/chatExcerpts';
 import ChatBubble from '@/components/ChatBubble';
 import { ThinkingSphere } from '@/components/ThinkingSphere';
 import { ToolStepGroup, ToolStepMessage } from '@/components/AgentStepCard';
@@ -115,7 +122,7 @@ export interface AgentChatLayoutProps {
   landingDescription: string;
   mobileLearning?: LearningWorkspace;
   mobileLearningAction?: React.ReactNode;
-  landingShortcuts?: (loadSession: (session: ConversationSession) => void, fillPrompt: (text: string) => void) => React.ReactNode;
+  landingShortcuts?: (loadSession: (session: ConversationSession) => void) => React.ReactNode;
   skillTooltip?: string;
 
   // Chat header
@@ -172,6 +179,7 @@ export interface AgentChatLayoutProps {
     graphContext?: string;
     canvas?: React.ReactNode | ((projectTitle: React.ReactNode, controls: ChatComposerControls) => React.ReactNode);
     renderComposer?: (controls: ChatComposerControls) => React.ReactNode;
+    scope?: { excerpt?: { passage?: import('@/types/workbench').SourcePassage; image?: string }; sources: { id: string; title: string }[]; valid: boolean; remove: (id: string) => void; restore: () => void };
     onDraftSent?: () => void;
     mobileLesson?: { title: string; onBack: () => void };
     chatHeader?: React.ReactNode;
@@ -197,6 +205,7 @@ export interface AgentChatLayoutProps {
   sidebar?: (props: {
     claimMenuRequest: (key: string) => boolean;
     projectControls: ConversationProjectControls;
+    projectFiles: File[];
     onNewInProject: (id: number) => void;
     sessions: ConversationSession[];
     activeSessionId: number | null;
@@ -290,7 +299,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const {
     bot, messages, loading, waitingForReply, thinkingStage, queuedTexts, generatingIds, isComposing, initialized, skillOpen,
     sessions, activeSessionId, sessionOpen, chatWidth, dragging, hasConversation, conversationId, taskList,
-    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, followNextReply, scrollToLatest, projectId, setProjectId,
+    scrollRef, bindScrollPane, getLatestScrollTop, smoothTarget, setReadingBranch, followNextReply, scrollToLatest, projectId, setProjectId,
     setSkillOpen, setSessionOpen, setIsComposition, setSessions,
     handleDragStart, handleLoadSession, handleRefreshSessions, handleDeleteSession, handleUpdateSession, handleReset,
     handleSkillSelect, groupIntoSessions, doSend, recoverMissingConversation,
@@ -301,16 +310,70 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const sidebarChat = !!workbench?.sidebarChat;
   const showWorkbenchCanvas = !!workbench?.canvas;
   const showWorkbenchEmpty = !!workbench && messages.length === 0;
-  const start = workbench?.hideBefore ? messages.findIndex(message => message.id === workbench.hideBefore) : 0;
-  const visibleMessages = messages.filter((message, i) => i >= start && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
+  const [reviewing, setReviewing] = useState<number>();
+  const verifyId = workbench?.hideBefore;
+  const start = verifyId ? messages.findIndex(message => message.id === verifyId) : 0;
+  const visibleMessages = messages.filter((message, i) => (reviewing === verifyId || i >= start) && (message.role === 'user' ? !message.metadata?.practice_followup : message.visible !== false));
   const { selection, bar: selectionBar, exitOnBlank } = useMessageSelection(conversationId,
-    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages);
+    workbench ? visibleMessages.map(lessonMessageForDisplay) : visibleMessages, loading ? undefined : chat.deleteMessages,
+    rows => saveChatExcerpts(conversationId, projectId, rows));
   const showWorkbenchLanding = appearance === 'native' && showWorkbenchEmpty && !hasConversation && !showWorkbenchCanvas;
   const showNativeLanding = appearance === 'native' && !hasConversation && (!workbench || showWorkbenchLanding);
   const showLandingXiaoyu = !isMobile && appearance === 'native' && !hasConversation
     && (showWorkbenchLanding || (!workbench && projectId === null && activeWorkspace() === 'personal'));
   const personalLanding = showLandingXiaoyu && !workbench && !contextPanel;
   const { input, setInput } = chat;
+  const [params, setParams] = useSearchParams();
+  const [branch, setBranch] = useState<{ excerpt: Excerpt; explain: boolean; scroll: number }>();
+  const userId = useAuthStore(state => state.user?.id);
+  const draftKey = userId && bot ? recoveryScope(userId, bot.id) + ':' + conversationId : '';
+  const studyRequest = messages.length >= 2 && enableNoteMentions && !projectId && !loading && !branch && messages.at(-1)?.role === 'assistant'
+    && messages.findIndex(row => row.role === 'user' && /(?:想|要|希望|打算|请|帮我).{0,16}(?:系统地?学|学习计划|学习路线|从零学)/.test(row.content)) === messages.length - 2;
+  const editKey = draftKey && draftKey + ':edit';
+  const [edit, updateEdit] = useState<Origin>();
+  const setEdit = (value?: Origin) => { updateEdit(value); saveTabDraft(editKey, value); };
+  const [jump, setJump] = useState<{ id: number; conversation: string; quote?: string }>();
+  useLayoutEffect(() => {
+    setReadingBranch(!!branch);
+    return () => setReadingBranch(false);
+  }, [branch, setReadingBranch]);
+  useEffect(() => {
+    const id = Number(params.get('message'));
+    if (!id || params.has('conversation') || params.has('project') || !messages.some(row => row.id === id)) return;
+    const frame = requestAnimationFrame(() => {
+      setJump({ id, conversation: conversationId });
+      const next = new URLSearchParams(params);
+      next.delete('message');
+      setParams(next, { replace: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [params, setParams, conversationId, messages]);
+  const [loadedEditKey, setLoadedEditKey] = useState('');
+  if (loadedEditKey !== editKey) {
+    setLoadedEditKey(editKey);
+    updateEdit(tabDraft<Origin | undefined>(editKey, undefined));
+    setBranch(undefined);
+  }
+  useLayoutEffect(() => {
+    if (!jump || jump.conversation !== conversationId) return;
+    const target = scrollRef.current?.querySelector<HTMLElement>('[data-message-key="' + jump.id + '"]');
+    if (!target) return;
+    queueMicrotask(() => setJump(current => current === jump ? undefined : current));
+    if (jump.quote && locateExcerpt(target, jump.quote)) return;
+    target.scrollIntoView({ block: 'center' });
+    if (!prefersReducedMotion()) target.animate([{ backgroundColor: 'var(--um-color-selected)' }, { backgroundColor: 'transparent' }], 1500);
+  }, [jump, messages, conversationId, scrollRef]);
+  const closeBranch = () => {
+    if (!branch) return;
+    setBranch(undefined);
+    const pane = scrollRef.current;
+    const range = branch.excerpt.range;
+    requestAnimationFrame(() => {
+      if (pane) pane.scrollTop = branch.scroll;
+      highlightExcerpt(range);
+    });
+    void chat.handleRefreshSessions();
+  };
 
   const hasNativeTimeline = initialized && appearance === 'native' && layout === 'inline' && (!showWorkbenchCanvas || sidebarChat)
     && messages.length > 0 && (hasConversation || !!workbench);
@@ -368,14 +431,24 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   }, [conversationId, messages]);
 
   const noteMentions = useNoteMentions({
-    enabled: enableNoteMentions, disabled: false, botId: bot?.id, conversationId,
+    draftKey, enabled: enableNoteMentions, disabled: false, botId: bot?.id, conversationId,
     input, setInput, textareaRef: nativeInputRef, onMissingConversation: recoverMissingConversation,
   });
   useLayoutEffect(() => { noteMentionsRef.current = noteMentions; }, [noteMentions]);
+  const materials = useChatMaterials(draftKey, mobileLayout, () => {
+    const value = input + (input && !/\s$/.test(input) ? ' @' : '@');
+    setInput(value);
+    noteMentions.updateQuery(value, value.length);
+    nativeInputRef.current?.focus();
+  });
   const projectControls = useConversationProjects(appearance === 'native', projectId, setProjectId, setSessions, openProject, workbench?.hasGraph);
   const selectedProjectName = projectControls.projects.find(project => project.id === projectId)?.name;
   const markdownComponents = useMemo(() => {
     const components = projectCourseLinks(projectId, conversationId);
+    if (enableNoteMentions) {
+      components.strong = ({ children }) => typeof children === 'string' && children.length <= 18 && !/[。？！，：]/.test(children)
+        ? <ChatConcept term={children} /> : <strong>{children}</strong>;
+    }
     if (mobileLayout) {
       components.table = input => {
         const tableProps = { ...input };
@@ -384,7 +457,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       };
     }
     return components;
-  }, [projectId, conversationId, mobileLayout]);
+  }, [projectId, conversationId, mobileLayout, enableNoteMentions]);
 
   useEffect(() => {
     if (appearance !== 'native' || generatingIds.length > 0) return;
@@ -583,6 +656,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const sessionDirectory = sidebar?.({
     claimMenuRequest,
+    projectFiles: materials.projectFiles,
     projectControls: { ...projectControls, remove: async id => {
       const removed = await projectControls.remove(id);
       if (removed && projectId === id) wrappedReset(false, null);
@@ -599,12 +673,35 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const compactComposer = appearance === 'native';
   const queue = <QueuedMessages queuedTexts={queuedTexts} />;
   const canSend = !!bot && (workbench?.canSend ?? true);
-  const sendDraft = () => {
-    if (!canSend || !input.trim()) return;
+  const sendDraft = (enqueue = false) => {
+    if (!canSend || !input.trim() || materials.busy) return;
+    if (workbench?.scope && !workbench.scope.valid) return toast.error(t('本次资料已更新或不可用，请重新选择。'));
+    if (loading && !enqueue) chat.stopReply(true);
     followNextReply();
     const context = sidebarChat && workbench?.graphContext;
+    const selectionVersion = chat.getSelectionVersion();
+    const excerpt = workbench?.scope?.excerpt;
+    const attached = { ...materials.payload.chat_materials, ...(excerpt && { passage: excerpt.passage }), ...(edit && { origin: edit }),
+      ...(noteMentions.temporaryIds.length && { temporary_note_ids: noteMentions.temporaryIds }) };
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
+      workbenchSourceIds: workbench?.scope?.sources.map(row => row.id) ??
+        (edit?.action === 'reply' && edit.basis === 'original' && projectId ? [] : undefined),
+      extras: { ...materials.payload,
+        ...(excerpt?.image && { images: [...(materials.payload.images ?? []), { url: excerpt.image, alt: t('原页选区') }] }),
+        ...(Object.keys(attached).length > 0 && { chat_materials: attached }) },
+      onDraftFailed: () => {
+        if (edit) {
+          saveTabDraft(editKey, edit);
+          if (chat.getSelectionVersion() === selectionVersion) updateEdit(edit);
+        }
+        if (chat.getSelectionVersion() === selectionVersion) workbench?.scope?.restore();
+        materials.restore();
+        noteMentions.restore();
+      },
       onDraftSent: () => {
+        setEdit(undefined);
+        materials.clear();
+        noteMentions.clear();
         if (mobileLayout && !loading && !prefersReducedMotion()) {
           sendOrigin.current = nativeInputRef.current?.getBoundingClientRect() ?? null;
         }
@@ -612,10 +709,17 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       },
     });
   };
-  const compactSendButton = <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim()}
-    onMouseDown={mobileLayout ? event => event.preventDefault() : undefined} onClick={sendDraft} aria-label={t('发送消息')}>
-    <span aria-hidden="true">{loading && !input.trim() ? <Spinner size={18} className="animate-spin motion-reduce:animate-none" /> : <ArrowUp size={18} weight="bold" />}</span>
-  </button>;
+  const compactSendButton = <>
+    {loading && input.trim() && <button type="button" className="um-agent-icon-button" disabled={materials.busy}
+      aria-label={t('排队发送')} title={t('排队发送')} onClick={() => sendDraft(true)}><Queue size={18} /></button>}
+    {loading && <button type="button" className="um-agent-compact-send" onClick={() => chat.stopReply()} aria-label={t('停止回答')}>
+      <span><Stop size={15} weight="fill" /></span>
+    </button>}
+    {(!loading || input.trim()) && <button type="button" className="um-agent-compact-send" disabled={!canSend || !input.trim() || materials.busy}
+      onMouseDown={mobileLayout ? event => event.preventDefault() : undefined} onClick={() => sendDraft()} aria-label={t('发送消息')}>
+      <span aria-hidden="true"><ArrowUp size={18} weight="bold" /></span>
+    </button>}
+  </>;
   const quotaText = quotaError ? t('AI 额度暂时无法读取，请稍后查看。') : !aiUsage ? t('正在读取 AI 额度…') : aiUsage.unlimited ? t('AI 问答不限次数') : (
     (aiUsage.configured ? t('本周 AI 剩余 {0} 次', { 0: aiUsage.base_remaining }) : t('基础周额度待配置'))
     + (aiUsage.addon_remaining > 0 ? t(' · 已购额度剩余 {0} 次', { 0: aiUsage.addon_remaining }) : '')
@@ -627,7 +731,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </>;
   const quotaPercent = quotaError || !aiUsage ? 0 : aiUsage.unlimited ? 100 : aiUsage.limit && aiUsage.base_remaining !== null
     ? Math.min(100, Math.max(0, aiUsage.base_remaining / aiUsage.limit * 100)) : 0;
-  const quotaIndicator = compactComposer && (!mobileLayout || quotaLow || quotaExhausted) && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
+  const quotaIndicator = compactComposer && (quotaLow || quotaExhausted) && <Popover open={quotaOpen} onOpenChange={setQuotaOpen}>
     <Tooltip>
       <TooltipTrigger asChild><PopoverTrigger asChild>
         <button type="button" className={cn('um-agent-quota', quotaLow && 'um-agent-quota-low')} aria-label={t('AI 额度')}>
@@ -661,6 +765,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     input: {
       id: composerId, ref: nativeInputRef, rows: 1, value: input, 'aria-label': t('和{0}对话', { 0: botDisplayName }),
       enterKeyHint: mobileLayout ? (sendShortcut === 'enter' ? 'send' : 'enter') : undefined,
+      onPaste: event => {
+        const file = event.clipboardData.files[0];
+        if (file && enableNoteMentions) { event.preventDefault(); void materials.upload(file); }
+      },
       onChange: event => { setInput(event.target.value); noteMentions.updateQuery(event.target.value, event.target.selectionStart); },
       onCompositionStart: () => setIsComposition(true), onCompositionEnd: () => setIsComposition(false),
       onKeyDown: event => {
@@ -684,8 +792,20 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         </fieldset>
       </div>
     ),
-    panel: <>{queue}{noteMentions.panel}{quotaContact}</>,
-    actions: <>{quotaIndicator}{compactSendButton}</>,
+    panel: <>{queue}{edit?.action === 'reply' ? <div className="flex w-full items-center gap-2 rounded-lg bg-muted p-2 text-xs">
+      <span className="min-w-0 flex-1 truncate">{edit.excerpt}</span>
+      <select aria-label={t('讨论依据')} value={edit.basis} className="bg-transparent"
+        onChange={e => setEdit({ ...edit, basis: e.target.value as Origin['basis'] })}>
+        <option value="latest">{t('结合后续讨论')}</option><option value="original">{t('只看原话')}</option>
+      </select>
+      <button aria-label={t('取消回复')} onClick={() => setEdit(undefined)}>×</button>
+    </div> : edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{workbench?.scope && <div className="note-mention-chips py-2">
+      {t('本次项目资料仅限')}{workbench.scope.sources.map(row => <button key={row.id} type="button" className="note-mention-chip"
+        aria-label={t('移出本次范围 {0}', { 0: row.title })} onClick={() => workbench.scope?.remove(row.id)}>
+        <span className="max-w-36 truncate">{workbench.scope?.excerpt?.passage?.sourceId === row.id
+          ? workbench.scope.excerpt.passage.quote || t('原页选区') : row.title}</span> ×</button>)}
+    </div>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
+    actions: <>{enableNoteMentions && materials.button}{quotaIndicator}{compactSendButton}</>,
   };
   const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
   const nativeComposer = <ComposerSlot controls={composerControls} render={renderComposer}>
@@ -699,12 +819,13 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   </ComposerSlot>;
   const mobileComposer = mobileLayout && <div className="um-agent-mobile-dock">
     {!selectionBar && (showNativeLanding || mobileLearning?.project?.pending_plan.plan) && mobileLearningAction}
-    {showNativeLanding && landingShortcuts?.(wrappedLoadSession, setInput)}
+    {showNativeLanding && landingShortcuts?.(wrappedLoadSession)}
     {selectionBar ?? nativeComposer}
   </div>;
 
   const mobileLesson = mobileLayout && workbench?.mobileLesson;
-  const projects = projectQuery ? projectControls.projects.filter(project => project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())) : projectControls.projects;
+  const projects = projectControls.projects.filter(project => !project.is_archived &&
+    (!projectQuery || project.name.toLowerCase().includes(projectQuery.trim().toLowerCase())));
   const projectLabel = selectedProjectName || t('自由对话');
   const picker = (position: 'header' | 'title') => <Popover open={projectPickerOpen === position} onOpenChange={open => {
     setProjectPickerOpen(open ? position : null);
@@ -752,7 +873,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         <h2 className="um-agent-start-title">{projectTitle ?? t('今天想学什么？')}</h2>
       </section> : <section className="um-agent-start" data-project={!!selectedProjectName} aria-label={t('开始对话')}>
         <h2 className="um-agent-start-title">{projectTitle ?? (contextPanel ? landingTitle : personalLanding ? t('今天想学什么？') : t('我们要做些什么？'))}</h2>
-        <div className="w-full max-w-[720px]">{nativeComposer}</div>
+        <div className="w-full max-w-[720px]">{nativeComposer}{landingShortcuts?.(wrappedLoadSession)}</div>
       </section>}
       {projectOverview && <div className="mx-auto max-w-[740px] px-6 pb-5">{projectOverview}</div>}
     </div>
@@ -907,6 +1028,16 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       }
     }
     const items: React.ReactNode[] = [];
+    if (verifyId && start > 0) {
+      const expanded = reviewing === verifyId;
+      items.push(<button key="verify-review" type="button" className="um-agent-button mx-auto" aria-expanded={expanded}
+        disabled={loading} onClick={async () => {
+          if (!expanded && !await chat.updateMessage(verifyId, { revisited: true })) return;
+          setReviewing(expanded ? undefined : verifyId);
+          const previous = messages.slice(0, start).reverse().find(row => row.role === 'assistant' && row.content && row.id);
+          setJump({ id: expanded ? verifyId : previous?.id || verifyId, conversation: conversationId });
+        }}>{t(expanded ? '收起讲解，返回作答' : '回看讲解（将记录为有辅助）')}</button>);
+    }
     const liveStart = loading
       ? visibleMessages.reduce((last, message, i) => message.role === 'user' ? i : last, 0)
       : visibleMessages.length;
@@ -925,7 +1056,11 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
     // 实时图表来自独立工具步骤，历史图表随正文返回。只在本轮回答中合并，保留纯卡片消息。
     let cards: React.ReactNode[] = [];
     let lastMessageTime: Date | undefined;
+    let teachingRequest = false;
     for (const [i, msg] of visibleMessages.entries()) {
+      if (msg.role === 'user') teachingRequest = !!msg.metadata?.learning_activity ||
+        /为什么|为何|讲解|解释|讲法|开始讲|推导|没听懂|没明白|\b(why|explain|derive)\b/i.test(msg.content);
+
       const key = msg._id || i;
       if (msg.role === 'user' || msg.content || i >= liveStart || msg.toolStep?.status === 'failed') flushSteps();
       if (msg.role === 'user' && cards.length) {
@@ -959,6 +1094,14 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           if (link && taskCards.get(link) !== card && !card.payload.note) return;
           const messageId = msg.id;
           const cardKey = `${key}-card-${index}-${link || ''}`;
+          if (card.type === 'storyboard') {
+            cards.push(<AgentReplyContext.Provider key={cardKey} value={{ boardText: msg.content, presenting: msg.presenting,
+              boardStep: msg.metadata?.board_step ?? undefined,
+              chooseBoardStep: messageId && enableNoteMentions ? step => void chat.updateMessage(messageId, { field: 'board_step', step }) : undefined }}>
+              <DshToolCard messageId={msg.id} card={card} />
+            </AgentReplyContext.Provider>);
+            return;
+          }
           if (card.type !== 'action_cards' || !messageId || msg.metadata?.engine !== 'ulr') {
             cards.push(<DshToolCard messageId={msg.id} key={cardKey} card={card} />);
             return;
@@ -991,7 +1134,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         }
         lastMessageTime = sentAt;
       }
-      items.push(<ChatBubble generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
+      items.push(<ChatBubble teachingRequest={teachingRequest} generatedImages onFeedbackSaved={chat.syncFeedback} graphDrag={sidebarChat} native={appearance === 'native'} key={key} msg={workbench ? lessonMessageForDisplay(msg) : msg}
         isUser={msg.role === 'user'} index={i} streaming={msg.streaming} markdownComponents={markdownComponents}>
         {!msg.streaming && cards.length > 0 && cards}
       </ChatBubble>);
@@ -1003,6 +1146,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       <div data-mobile-lesson={!!mobileLesson || undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
         {projectOverview}
         {items}
+        {studyRequest && <Link to={'/xiaoyu?new=project&from=' + conversationId}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-muted-foreground hover:bg-muted">
+          <Plus size={14} />{t('新建项目，接着系统学')}
+        </Link>}
         {appearance === 'native' && waitingForReply && (
           <ThinkingStatus key={conversationId} thinkingStage={thinkingStage ?? (taskList?.items.length ? 'tools' : null)} />
         )}
@@ -1065,11 +1212,40 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
           {/* Messages — 内联视觉卡片 */}
           <AgentReplyContext.Provider value={{ onReply: onActionReply, projectId, conversationId, mobileLearning,
-            quoteMessage: !canSend ? undefined : quote => {
-              setInput(quote + input);
+            quoteMessage: !canSend ? undefined : (quote, message) => {
+              if (message && enableNoteMentions) setEdit({ message, action: 'reply', basis: 'latest', excerpt: quote.replace(/^> /gm, '').trim() });
+              else setInput(quote + input);
               nativeInputRef.current?.focus({ preventScroll: true });
             },
             selection,
+            explainStep: !canSend ? undefined : (message, excerpt, prerequisite) => {
+              if (loading) chat.stopReply(true);
+              followNextReply();
+              const origin = { message, action: 'explain', excerpt };
+              void doSend(prerequisite ? t('先补充这一步用到的基础知识，再回到这一步。') : t('请用一个更简单的例子解释这一步。'),
+                false, { preserveDraft: true, extras: { chat_materials: { origin } } });
+            },
+            markImportant: enableNoteMentions ? (id, important) => void chat.updateMessage(id, { important }) : undefined,
+            chooseLessonStep: enableNoteMentions ? (id, step) => void chat.updateMessage(id, { field: 'lesson_step', step }) : undefined,
+            locate: (id, conversation = conversationId, quote) => {
+              const session = sessions.find(row => row.conversationId === conversation);
+              if (conversation !== conversationId && session) wrappedLoadSession(session);
+              setJump({ id, conversation, quote });
+            },
+            revise: !canSend ? undefined : (message, action, text) => {
+              const origin = { message, action };
+              if (action === 'edit') {
+                if (input.trim()) return toast.info(t('请先保存或发送输入框中的内容。'));
+                setEdit(origin);
+                setInput(text);
+                if (!mobileLayout) nativeInputRef.current?.focus();
+                return;
+              }
+              if (loading) chat.stopReply(true);
+              followNextReply();
+              void doSend(action === 'explain' ? t('请换一种讲法，重新解释这段内容。') : t('请根据原问题重新生成回答。'),
+                false, { preserveDraft: true, extras: { chat_materials: { origin }, note_ids: undefined } });
+            },
           }}>
             <div className="relative flex min-h-0 flex-1 flex-col">
             {mobileLesson && <h2 className="um-mobile-lesson-title">
@@ -1139,7 +1315,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
                     </Tooltip>
                   )}
                   <div className="flex-1" />
-                  <Button aria-label={t('发送消息')} onClick={sendDraft} disabled={!canSend || !input.trim()} size="icon"
+                  <Button aria-label={t('发送消息')} onClick={() => sendDraft()} disabled={!canSend || !input.trim()} size="icon"
                     className="um-agent-send rounded-full h-9 w-9 bg-primary text-primary-foreground shadow-none um-motion-control active:scale-[0.98] transition-[color,background-color,border-color,opacity,transform,scale] duration-150 shrink-0 hover:opacity-90">
                     {loading && !input.trim() ? <Spinner className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}
                   </Button>
@@ -1173,6 +1349,23 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
           </section>
             : showNativeLanding ? <>{contextPanel?.({ bot, conversationId })}{nativeLanding}</> : inlineChat}
         </NativeAgentShell>
+        {hasNativeTimeline && !branch && !selectionBar && <ExcerptActions paneRef={scrollRef}
+          save={excerpt => {
+            const row = messages.find(item => item.id === excerpt.message);
+            if (row) void saveChatExcerpts(conversationId, projectId, [{ ...row, content: excerpt.range.toString() }]);
+          }}
+          open={(excerpt, explain) => {
+            setBranch({ excerpt, explain, scroll: scrollRef.current?.scrollTop ?? 0 });
+            window.getSelection()?.removeAllRanges();
+          }} />}
+        {branch && bot && <ChatBranch {...branch} bot={bot} projectId={projectId} close={closeBranch}
+          sessions={sessions} revisit={(id, message) => {
+            const target = sessions.find(row => row.conversationId === id);
+            setBranch(undefined);
+            if (target && id !== conversationId) wrappedLoadSession(target);
+            setJump({ id: message, conversation: id });
+          }}
+          onUseReply={text => { setInput(value => '> ' + text.slice(0, 1000).replaceAll('\n', '\n> ') + '\n\n' + value); closeBranch(); }} />}
       </TooltipProvider>
     );
   }

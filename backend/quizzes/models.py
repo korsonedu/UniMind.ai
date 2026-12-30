@@ -254,6 +254,7 @@ class ExamQuestionResult(models.Model):
     error_type = models.CharField(max_length=32, blank=True, default='')
     error_metadata = models.JSONField(default=dict, blank=True)
     question_snapshot = models.JSONField(default=dict, blank=True)
+    answer_manifest = models.JSONField(default=list, db_default=[], blank=True, editable=False)
     mastery_knowledge_point_ids = models.JSONField(null=True, blank=True, editable=False)
     attempts = models.PositiveIntegerField(default=0)
     graded_at = models.DateTimeField(null=True, blank=True)
@@ -263,6 +264,36 @@ class ExamQuestionResult(models.Model):
         indexes = [
             models.Index(fields=['exam', 'position']),
         ]
+
+
+class PracticeReview(models.Model):
+    result = models.OneToOneField(ExamQuestionResult, on_delete=models.CASCADE, related_name='practice_review')
+    reason = models.TextField('复核理由')
+    original_score = models.FloatField('原分数')
+    original_feedback = models.TextField('原评语', blank=True)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    score = models.FloatField('复核分数', null=True)
+    feedback = models.TextField('复核说明')
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    reviewed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = '随堂练习复核'
+
+
+class ExamAnswerFiles(models.Model):
+    # Keep private storage keys out of history, analytics and ordinary result queries.
+    result = models.OneToOneField(ExamQuestionResult, primary_key=True, on_delete=models.CASCADE, related_name='file_submission')
+    files = models.JSONField(editable=False)
+
+
+def _delete_answer_files(sender, instance, using, **kwargs):
+    from django.db import transaction
+    from ai_assistant.services.facts.task_answers import delete_files
+    transaction.on_commit(lambda: delete_files(instance.files), using=using, robust=True)
+
+
+models.signals.post_delete.connect(_delete_answer_files, sender=ExamAnswerFiles)
 
 
 class MisconceptionMirrorAttempt(models.Model):

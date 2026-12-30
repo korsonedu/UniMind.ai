@@ -39,6 +39,7 @@ class Note(models.Model):
     content = models.TextField(blank=True, default='')
     tags = models.ManyToManyField(Tag, blank=True, related_name='notes')
     is_favorite = models.BooleanField(default=False)
+    exclude_from_ai = models.BooleanField(default=False, db_default=False)
     version = models.PositiveIntegerField(default=1)
     deleted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -59,6 +60,23 @@ class Note(models.Model):
         constraints = [
             models.UniqueConstraint(fields=['user', 'capture_dedupe_key'], name='notes_capture_dedupe_unique'),
         ]
+
+
+class NoteRevision(models.Model):
+    note = models.ForeignKey(Note, on_delete=models.CASCADE, related_name='revisions')
+    version = models.PositiveIntegerField()
+    title = models.CharField(max_length=300)
+    content = models.TextField()
+    updated_at = models.DateTimeField()
+
+    @classmethod
+    def snapshot(cls, note):
+        cls.objects.create(note=note, version=note.version, title=note.title, content=note.content,
+                           updated_at=note.updated_at)
+
+    class Meta:
+        ordering = ['-version']
+        constraints = [models.UniqueConstraint(fields=['note', 'version'], name='notes_revision_unique')]
 
 
 class NoteLink(models.Model):

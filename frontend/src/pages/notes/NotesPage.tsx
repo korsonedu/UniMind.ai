@@ -16,10 +16,11 @@ import { RightSidebarLayoutContext } from '@/components/WorkspaceContext';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useBlocker, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { toast } from 'sonner';
-import { FilePlus, FolderPlus, Notebook as NotebookIcon, MagnifyingGlass, ArrowClockwise, ArrowCounterClockwise, ClockCounterClockwise, DownloadSimple, Export, Folders, FunnelX, NotePencil, PencilSimple, Stack, Star, Trash, SidebarSimple, DotsThree, Plus, CaretDown, X } from '@phosphor-icons/react';
+import { Sparkle, Eye, EyeSlash, FilePlus, FolderPlus, Notebook as NotebookIcon, MagnifyingGlass, ArrowClockwise, ArrowCounterClockwise, ClockCounterClockwise, DownloadSimple, Export, Folders, FunnelX, NotePencil, PencilSimple, Stack, Star, Trash, SidebarSimple, DotsThree, Plus, CaretDown, X } from '@phosphor-icons/react';
 import { notesApi, notebookPath, type Note, type Notebook } from '@/lib/notes';
 import { cacheNote, cacheNotebooks, cacheNotes, cacheTags, flushOfflineOutbox, getCachedNote, loadOfflineCache, offlineCacheSupported } from '@/lib/offlineData';
 import { useAuthStore } from '@/store/useAuthStore';
+import { NoteHistory } from './NoteHistory';
 import NoteEditor from './NoteEditor';
 import NoteAISettings from './NoteAISettings';
 import { ContextMenu, ContextMenuTrigger, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubTrigger, ContextMenuSubContent } from '@/components/ui/context-menu';
@@ -429,14 +430,39 @@ export default function NotesPage() {
           : folder === 'unfiled'
             ? t('未分类')
             : selectedNotebook?.name || t('笔记');
-  type NoteActionKind = 'export' | 'restore' | 'remove';
+  const [history, setHistory] = useState<{ id: number; versions: Awaited<ReturnType<typeof notesApi.history>> }>();
+  type NoteActionKind = 'revise' | 'privacy' | 'history' | 'export' | 'restore' | 'remove';
   const handleNoteAction = (kind: NoteActionKind) => {
     if (!note) return;
-    if (kind === 'export') void run(() => notesApi.export('items', note.id));
+    if (kind === 'history') void run(async () => setHistory({ id: note.id, versions: await notesApi.history(note.id) }));
+    else if (kind === 'revise') setDialog({
+      title: t('让小宇修改正文'), initialValue: '', confirmText: t('修改并保存'),
+      description: t('输入修改要求。小宇将读取这篇笔记并直接保存，原文可从版本历史恢复。'),
+      onConfirm: instruction => void run(async () => {
+        const current = await notesApi.get(note.id);
+        if (current.content !== note.content) throw new Error(t('笔记已更新，请重新打开。'));
+        const saved = await notesApi.revise(note.id, instruction, current.version);
+        onSaved(saved);
+        load(saved);
+        if (userId) void cacheNote(userId, saved);
+        setHistory({ id: saved.id, versions: await notesApi.history(saved.id) });
+      }),
+    });
+    else if (kind === 'privacy') void run(async () => {
+      const current = await notesApi.get(note.id);
+      const saved = await notesApi.excludeFromAI(note.id, !note.exclude_from_ai, current.version);
+      onSaved(saved);
+      load(saved);
+      toast.success(saved.exclude_from_ai ? t('已停止引用这篇笔记，保留原有对话。') : t('已允许引用这篇笔记。'));
+    });
+    else if (kind === 'export') void run(() => notesApi.export('items', note.id));
     else if (kind === 'restore') restoreNote(note);
     else removeNote();
   };
   const noteActions: { kind: NoteActionKind; label: string; icon: typeof Export; danger: boolean }[] = note && !pageError ? [
+    ...(!note.deleted_at ? [{ kind: 'history' as const, label: t('版本历史'), icon: ClockCounterClockwise, danger: false }] : []),
+    ...(!note.deleted_at && !note.exclude_from_ai && note.content.trim() ? [{ kind: 'revise' as const, label: t('让小宇修改正文'), icon: Sparkle, danger: false }] : []),
+    ...(!note.deleted_at ? [{ kind: 'privacy' as const, label: note.exclude_from_ai ? t('允许小宇引用这篇笔记') : t('让小宇不再引用这篇笔记'), icon: note.exclude_from_ai ? Eye : EyeSlash, danger: false }] : []),
     { kind: 'export', label: t('导出笔记'), icon: Export, danger: false },
     ...(note.deleted_at ? [{ kind: 'restore' as const, label: t('恢复笔记'), icon: ArrowCounterClockwise, danger: false }] : []),
     { kind: 'remove', label: note.deleted_at ? t('永久删除') : t('移入回收站'), icon: Trash, danger: true },
@@ -705,6 +731,15 @@ export default function NotesPage() {
       {note && !pageError ? <>
         {error && <div className="notes-save-error" role="alert"><p>{error}</p><button aria-label={t('重试保存')} title={t('重试保存')} onClick={() => void flush().catch(() => {})}><ArrowClockwise size={18} /></button><button aria-label={t('下载本地内容')} title={t('下载本地内容')} onClick={downloadLocal}><DownloadSimple size={18} /></button><button aria-label={t('重新加载远端')} title={t('重新加载远端')} onClick={() => setDialog({ title: t('重新加载笔记？'), description: t('本地尚未保存的修改将被丢弃。'), destructive: true, confirmText: t('重新加载'), onConfirm: () => { void notesApi.get(note.id).then(load).catch(() => toast.error(t('加载失败，本地内容已保留。'))); } })}><ArrowCounterClockwise size={18} /></button></div>}
         {note.deleted_at && <p className="notes-trash-banner">{t('已移入回收站')}</p>}
+        {history?.id === note.id && <NoteHistory note={note} versions={history.versions} busy={busy} close={() => setHistory(undefined)}
+          restore={(title, content) => void run(async () => {
+            const saved = await notesApi.restoreText(note.id, title, content, note.version);
+            onSaved(saved);
+            load(saved);
+            setHistory(undefined);
+            if (userId) void cacheNote(userId, saved);
+            toast.success(t('已恢复，原版本仍保留在版本历史中。'));
+          })} />}
         <div className="notes-writing-surface" inert={loading || busy || undefined}>
           {citedLine ? <>
             <button className="inline-flex items-center gap-2 text-sm text-primary" onClick={() => navigate(`/notes/${note.id}`, { replace: true })}><PencilSimple size={16} />{t('编辑笔记')}</button>

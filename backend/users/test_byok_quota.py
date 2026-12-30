@@ -306,13 +306,21 @@ def test_studio_uses_byok_at_zero_platform_quota(auth_client, exhausted_quota, m
         ]}
 
     monkeypatch.setattr(AIEngine, 'structured_output', output)
+    from ai_assistant.services.runtime.workbench_studio import generate_studio_artifact
     url = reverse('project-studio-list', args=[project.pk])
     body = {'kind': 'flashcards'}
-    assert auth_client.post(url, body, format='json').status_code == 403
+    for headers in ({}, HEADERS):
+        response = auth_client.post(url, body, format='json', headers=headers)
+        assert response.status_code == 410 and API_KEY not in response.content.decode()
     assert not seen
-    response = auth_client.post(url, body, format='json', headers=HEADERS)
-    assert response.status_code == 201, response.data
-    assert response.data['status'] == 'ready', response.data
+    assert not AIUsageReservation.objects.filter(user=user).exists()
+    with pytest.raises(PermissionDenied):
+        generate_studio_artifact(project, **body)
+    with use_user_llm_config(parse_and_validate_user_llm_headers(HEADERS)):
+        artifact = generate_studio_artifact(project, **body)
+    assert artifact.status == 'ready'
+    response = auth_client.get(f'{url}{artifact.pk}/')
+    assert response.status_code == 200
     assert seen == [parse_and_validate_user_llm_headers(HEADERS)]
     assert user_llm_override.get() is None
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 0

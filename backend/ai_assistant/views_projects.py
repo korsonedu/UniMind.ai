@@ -66,21 +66,30 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ConversationProject
-        fields = ('id', 'name', 'section_id', 'instructions', 'created_at', 'learning_summary', 'source_count', 'has_knowledge_graph')
+        fields = ('id', 'name', 'section_id', 'instructions', 'is_archived', 'created_at', 'learning_summary', 'source_count', 'has_knowledge_graph')
         read_only_fields = ('id', 'created_at')
 
 
 class ProjectCreateSerializer(ProjectSerializer):
     planning_enabled = serializers.BooleanField(write_only=True, default=False)
+    conversation_id = serializers.UUIDField(write_only=True, required=False)
 
     class Meta(ProjectSerializer.Meta):
-        fields = (*ProjectSerializer.Meta.fields, 'planning_enabled')
+        fields = (*ProjectSerializer.Meta.fields, 'planning_enabled', 'conversation_id')
 
     @transaction.atomic
     def create(self, validated_data):
         from .models import ProjectLearning
         enabled = validated_data.pop('planning_enabled')
+        conversation_id = validated_data.pop('conversation_id', None)
         project = super().create(validated_data)
+        if conversation_id:
+            conversation = get_object_or_404(Conversation.objects.select_for_update(), user=project.user,
+                conversation_id=conversation_id, project__isnull=True, bot__is_xiaoyu=True)
+            change = ConversationUpdateSerializer(conversation, data={'project_id': project.pk},
+                                                  partial=True, context=self.context)
+            change.is_valid(raise_exception=True)
+            change.save()
         if enabled:
             ProjectLearning.objects.create(project=project, planning_enabled=True)
         return project
@@ -122,18 +131,48 @@ class ProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
             super().perform_destroy(instance)
 
 
+class ReadingPositionSerializer(serializers.Serializer):
+    message = serializers.IntegerField(min_value=1, max_value=2**63 - 1)
+    offset = serializers.FloatField(min_value=0, max_value=1)
+
+
 class ConversationUpdateSerializer(serializers.ModelSerializer):
+    reading_position = ReadingPositionSerializer(required=False, write_only=True)
     title = serializers.CharField(max_length=120, required=False)
     project_id = serializers.PrimaryKeyRelatedField(source='project', queryset=ConversationProject.objects.none(), allow_null=True, required=False)
 
     class Meta:
         model = Conversation
-        fields = ('conversation_id', 'title', 'is_pinned', 'project_id')
+        fields = ('conversation_id', 'title', 'is_pinned', 'is_archived', 'project_id', 'subject', 'reading_position')
         read_only_fields = ('conversation_id',)
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['project_id'].queryset = ConversationProject.objects.filter(user=self.context['request'].user)
+
+    def update(self, instance, validated_data):
+        if position := validated_data.get('reading_position'):
+            from django.utils import timezone
+            if not 0 <= position['offset'] <= 1 or not AIChatMessage.objects.filter(
+                    pk=position['message'], conversation_id=instance.conversation_id,
+                    user=instance.user, bot=instance.bot).exists():
+                raise ValidationError('阅读位置不属于这段对话。')
+            position['at'] = timezone.now().isoformat()
+            if len(validated_data) == 1:
+                instance.reading_position = position
+                instance.save(update_fields=['reading_position'])
+                return instance
+        project = validated_data.get('project', instance.project)
+        if project != instance.project:
+            validated_data['subject'] = ''
+        elif validated_data.get('subject') and not project:
+            raise ValidationError('请先选择所属项目。')
+        if 'title' in validated_data:
+            from .models import PendingConversationTitle
+            instance.previous_titles = instance.titles_before(validated_data['title'])
+            instance.auto_title = False
+            PendingConversationTitle.objects.filter(conversation=instance).delete()
+        return super().update(instance, validated_data)
 
     def validate_project_id(self, project):
         if (project.pk if project else None) != self.instance.project_id:

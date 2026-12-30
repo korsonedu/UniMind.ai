@@ -122,6 +122,15 @@ def match_legacy_transcript_excerpts(excerpts):
             for course, start, text, transcript, revision in segments.iterator() if (course, start, text) in excerpts}
 
 
+def require_origin(user, bot_id, origin_id):
+    parent = AIChatMessage.objects.filter(pk=origin_id, user=user, bot_id=bot_id).values('role', 'metadata__engine').first()
+    if not parent:
+        raise ValidationError('原消息已不可用。')
+    if parent['role'] == 'assistant':
+        require_receipt_sources(user, {'done': True, 'engine': 'ulr' if parent['metadata__engine'] == 'ulr' else 'dsh',
+                                       'message_id': origin_id})
+
+
 def require_receipt_sources(user, receipt):
     if receipt.get('done') is not True or receipt.get('engine') not in ('dsh', 'ulr'):
         return
@@ -131,6 +140,11 @@ def require_receipt_sources(user, receipt):
         raise ValidationError('原答复已不可用。')
     project_id = conversation_project_id(user, answer['conversation_id'])
     answer_sources = answer['sources'] or {}
+    if origin := answer_sources.get('origin_message'):
+        require_origin(user, answer['bot_id'], origin)
+    if refs := answer_sources.get('chat_references'):
+        from .chat_materials import resolve
+        resolve(user, answer['bot_id'], {'references': refs}, require_origin=require_origin)
     if 'workbench_sources' in answer_sources:
         require_workbench_source_versions(user, project_id, answer_sources['workbench_project'],
                                           answer_sources['workbench_sources'])
@@ -193,21 +207,22 @@ def recalled_history_sources(user, entries):
         raise ValidationError('原对话已变化，请重新提问。')
 
 
-def current_note_versions(user, bot_id, conversation_id, note_ids):
+def current_note_versions(user, bot_id, conversation_id, note_ids, temporary_ids=()):
     if not note_ids or not apps.is_installed('notes'):
         return {}
     from notes.models import Note, NoteAISettings
 
-    available = Note.objects.filter(user=user, deleted_at__isnull=True, pk__in=note_ids)
+    available = Note.objects.filter(user=user, exclude_from_ai=False, deleted_at__isnull=True, pk__in=note_ids)
     if not NoteAISettings.objects.filter(user=user, enabled=True).exists():
-        available = available.filter(conversation_references__user=user, conversation_references__bot_id=bot_id,
-            conversation_references__conversation__conversation_id=conversation_id)
+        available = available.filter(Q(pk__in=temporary_ids) | Q(
+            conversation_references__user=user, conversation_references__bot_id=bot_id,
+            conversation_references__conversation__conversation_id=conversation_id))
     return dict(available.values_list('pk', 'version'))
 
 
-def require_note_versions(user, bot_id, conversation_id, notes):
+def require_note_versions(user, bot_id, conversation_id, notes, *, temporary_ids=()):
     note_ids = {note_id for note_id, _ in notes}
-    current = current_note_versions(user, bot_id, conversation_id, note_ids)
+    current = current_note_versions(user, bot_id, conversation_id, note_ids, temporary_ids)
     if note_ids != current.keys():
         raise PermissionDenied('引用笔记已不可访问，请重新提问。')
     if notes != current.items():
@@ -525,6 +540,11 @@ def scoped_history_window(user, current, *, include_continuation=False, include_
         if row['role'] != 'assistant':
             continue
         sources = row['sources'] or {}
+        if origin := sources.get('origin_message'):
+            try:
+                require_origin(user, current.bot_id, origin)
+            except (PermissionDenied, ValidationError, NotFound):
+                continue
         if 'workbench_sources' in sources and (sources['workbench_project'] != project_id
                 or not sources['workbench_sources'].items() <= workbench_versions.items()):
             continue

@@ -317,7 +317,7 @@ class AIChatView(APIView):
         from .services.course_context import prepare_course_context
         from .services.dsh_xiaoyu import dsh_handoff_enabled, polling_response
         external_video_context = prepare_external_video_context(request, bot, conversation_id)
-        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp'))
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp') or request.data.get('chat_materials'))
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and dsh_handoff_enabled(request.user, bot, conversation_id)
                    and not _requires_workbench_runtime(request, bot, conversation_id, source_ids)):
@@ -433,8 +433,10 @@ class AIChatListView(generics.ListAPIView):
         from django.db.models.functions import Substr
         messages = self.get_queryset().order_by().exclude(content='[Thinking...]')
         if term := request.query_params.get('search', '').strip():
-            return Response(list(messages.filter(content__icontains=term).values_list(
-                'conversation_id', flat=True).distinct()))
+            titled = Conversation.objects.filter(user=request.user).filter(
+                Q(previous_titles__icontains=term) | Q(title__icontains=term) | Q(subject__icontains=term)).values('conversation_id')
+            return Response(list(messages.filter(Q(content__icontains=term) | Q(metadata__topic_title__icontains=term) | Q(conversation_id__in=titled))
+                                 .values_list('conversation_id', flat=True).distinct()))
         rows = list(messages.values('conversation_id').annotate(
             count=Count('pk'), first=Min('pk', filter=Q(role='user')), last=Max('timestamp'),
             teaching=Count('pk', filter=Q(role='assistant', metadata__has_key='ulp')),
@@ -443,7 +445,8 @@ class AIChatListView(generics.ListAPIView):
             'pk', Substr('content', 1, 31)))
         details = {row.conversation_id: row for row in Conversation.objects.filter(
             user=request.user, conversation_id__in=[item['conversation_id'] for item in rows]
-        ).only('conversation_id', 'title', 'project_id', 'is_pinned')}
+        ).select_related('project').only('conversation_id', 'title', 'project_id', 'is_pinned', 'is_archived',
+                                         'subject', 'reading_position', 'project__is_archived')}
         summaries = []
         for row in rows:
             conversation = details.get(row['conversation_id'])
@@ -452,6 +455,10 @@ class AIChatListView(generics.ListAPIView):
                 'content': previews.get(row['first'], ''), 'message_count': row['count'],
                 'has_teaching': bool(row['teaching']), 'conversation_title': conversation.title if conversation else '',
                 'conversation_pinned': bool(conversation and conversation.is_pinned),
+                'conversation_archived': bool(conversation and conversation.is_archived),
+                'project_archived': bool(conversation and conversation.project_id and conversation.project.is_archived),
+                'reading_position': conversation.reading_position if conversation and conversation.reading_position else None,
+                'conversation_subject': conversation.subject if conversation else '',
                 'conversation_project': conversation.project_id if conversation else None,
             })
         return Response(summaries)
@@ -459,7 +466,7 @@ class AIChatListView(generics.ListAPIView):
     serializer_class = AIChatMessageSerializer
     permission_classes = [IsMember]
     def get_queryset(self):
-        from django.db.models import OuterRef, Subquery
+        from django.db.models import Exists, OuterRef, Subquery
 
         bot_id = self.request.query_params.get('bot_id')
         conversation_id = self.request.query_params.get('conversation_id')
@@ -493,14 +500,38 @@ class AIChatListView(generics.ListAPIView):
         ).values('title')[:1]
         qs = qs.annotate(_conversation_title=Subquery(title_subquery))
         project_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('project_id')[:1]
-        qs = qs.annotate(_conversation_project=Subquery(project_subquery))
+        qs = qs.annotate(_conversation_project=Subquery(project_subquery),
+                         _conversation_subject=Subquery(Conversation.objects.filter(user=self.request.user,
+                             conversation_id=OuterRef('conversation_id')).values('subject')[:1]))
         pinned_subquery = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id')).values('is_pinned')[:1]
-        qs = qs.annotate(_conversation_pinned=Subquery(pinned_subquery))
+        archived = Conversation.objects.filter(user=self.request.user, conversation_id=OuterRef('conversation_id'), is_archived=True)
+        qs = qs.annotate(_conversation_pinned=Subquery(pinned_subquery), _conversation_archived=Exists(archived))
         return qs
 
 
 class AIChatMessageDeleteView(APIView):
     permission_classes = [IsMember]
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        from django.shortcuts import get_object_or_404
+        row = get_object_or_404(AIChatMessage.objects.select_for_update(), user=request.user, pk=pk,
+                                bot__is_xiaoyu=True, role__in=['user', 'assistant'])
+        if request.data.get('revisited') is True:
+            if row.role != 'assistant' or (row.metadata.get('ulp') or {}).get('module') != 'verify':
+                raise serializers.ValidationError('请从独立验证中回看讲解。')
+            patch = {'revisited': True}
+        elif 'important' in request.data:
+            patch = {'important': serializers.BooleanField().run_validation(request.data['important'])}
+        else:
+            field = serializers.ChoiceField(choices=['board_step', 'lesson_step']).run_validation(request.data.get('field'))
+            if row.role != 'assistant':
+                raise serializers.ValidationError('请在原讲解中选择步骤。')
+            step = serializers.IntegerField(min_value=0, max_value=10000, allow_null=True)
+            patch = {field: step.run_validation(request.data.get('step'))}
+        row.metadata = {**row.metadata, **patch}
+        row.save(update_fields=['metadata'])
+        return Response(patch)
 
     def delete(self, request, pk):
         return self._delete(request, {pk})
@@ -534,6 +565,7 @@ class AIChatMessageDeleteView(APIView):
                 | Q(response__metadata__learning_turn__message_id__in=ids),
             ).update(response={'deleted': True})
             messages.delete()
+            Conversation.objects.filter(user=request.user, conversation_id=conversation_id).update(previous_titles='')
         return Response(status=204)
 
 
@@ -602,7 +634,7 @@ class AIChatStreamView(APIView):
         course_context = (prepare_course_context(request, bot, conversation_id)
                           if external_video_context is None else None)
 
-        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp'))
+        ulr = ulr_enabled() or interaction.get('interaction_mode') == 'quick_qa' or bool(request.data.get('ulp') or request.data.get('chat_materials'))
         # Legacy DSH does not carry the per-turn workbench source registry.
         user_llm_config = active_user_llm_config()
         if ulr or (not user_llm_config and settings.UNIMIND_DSH_XIAOYU_ENABLED

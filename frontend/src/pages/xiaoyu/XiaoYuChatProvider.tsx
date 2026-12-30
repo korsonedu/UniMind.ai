@@ -154,12 +154,10 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
       const { data } = await api.get<ProjectLearning>(`/ai/projects/${id}/learning/`, { headers: { 'Accept-Language': language }, params: explicitConversation ? { conversation_id: explicitConversation } : undefined });
       const current = chatRef.current;
       if (!current.bot || sequence !== openSequence.current || chatRef.current.getSelectionVersion() !== selectionVersion || useAuthStore.getState().user?.id !== userId) return;
-      const saved = readRecovery(recoveryScope(userId, current.bot.id));
-      const draftEntry = explicitConversation ? undefined : Object.entries(saved.conversations)
-        .filter(([, value]) => value.projectId === id && value.draft?.trim())
-        .sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0))[0];
-      const selectedId = explicitConversation || draftEntry?.[0] || data.conversation_id
-        || current.sessions.filter(session => session.projectId === id && session.conversationId).at(-1)?.conversationId;
+      const prior = current.sessions.filter(session => session.projectId === id && session.conversationId && !session.isArchived);
+      const latestRead = prior.filter(session => session.reading).sort((a, b) => Date.parse(b.reading!.at) - Date.parse(a.reading!.at))[0];
+      const selectedId = explicitConversation || (latestRead && Date.parse(latestRead.reading!.at) > Date.parse(prior.at(-1)!.lastTime)
+        ? latestRead.conversationId : data.conversation_id || prior.at(-1)?.conversationId);
       const graphReady = prepareGraph && (async () => {
         const trees = await queryClient.ensureQueryData(workbenchMotherTreesQuery(id)).catch(() => undefined);
         const buildId = workbenchGraphBuildId(data, trees);
@@ -184,14 +182,15 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
         : candidates.at(-1);
       if (explicitConversation && !target && messages.length) throw new Error(t('这段对话不属于当前项目，或已删除。'));
       if (target) {
+        const previousSession = prior.find(row => row.conversationId === target.conversationId);
+        target.reading = previousSession?.reading;
+        target.projectArchived = previousSession?.projectArchived;
         current.setSessions(previous => [...previous.filter(item => item.conversationId !== target.conversationId), target]);
         current.handleLoadSession(target, false, true);
       } else {
         current.handleReset(false);
         if (explicitConversation && !messages.length) current.setConversationId(explicitConversation);
-        else if (draftEntry && !messages.length) current.setConversationId(draftEntry[0]);
         current.setProjectId(id);
-        if (draftEntry?.[1].draft && !messages.length) current.setInput(draftEntry[1].draft);
         if (draft) current.setInput(draft);
       }
       queryClient.setQueryData(learningKey(userId, id, language), data);
@@ -213,7 +212,7 @@ export function XiaoYuChatProvider({ children }: { children: ReactNode }) {
     if (!chat.initialized || location.pathname !== '/xiaoyu' || !target || target.userId !== userId) return;
     recoveryProject.current = null;
     const params = new URLSearchParams(location.search);
-    if (params.has('project') || params.has('new') || params.has('share') || chat.projectId || chat.input.trim()) return;
+    if (params.has('project') || params.has('conversation') || params.has('new') || params.has('share') || chat.projectId || chat.input.trim()) return;
     void openProject(target.projectId, target.conversationId, undefined, { recoveryInputRevision: chatRef.current.getInputRevision() });
   }, [chat.initialized, chat.projectId, chat.input, userId, location.pathname, location.search, openProject]);
 
