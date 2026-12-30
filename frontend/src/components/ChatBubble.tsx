@@ -1,4 +1,5 @@
 import type { TeachingMarker } from '@/hooks/useAgentConversation';
+import { LessonRail } from './LessonRail';
 import { visibleExposure } from '@/lib/learningExposure';
 import { ProtectedImage } from '@/components/ProtectedImage';
 import { t, useLocale } from '@/i18n';
@@ -61,6 +62,7 @@ export interface ChatBubbleMessage {
   content: string;
   id?: number;
   _id?: string;
+  presenting?: boolean;
   timestamp?: string;
   feedback?: boolean | null;
   metadata?: Record<string, unknown>;
@@ -277,7 +279,11 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
                     ) : <StreamingText content={streamText} />}
                     {imageStream?.pending && <DarkroomImagePending />}
                   </>
-                ) : <MarkdownContent content={msg.content} components={isUser && markdownComponents?.strong ? { ...markdownComponents, strong: undefined } : markdownComponents} {...citedMarkdown} />}
+                ) : msg.id && !isUser && (lesson || (msg.metadata?.dsh_cards as { type: string }[] | undefined)?.some(card => card.type === 'storyboard'))
+                  ? <LessonRail message={msg.id} presenting={msg.presenting}>
+                    <MarkdownContent content={msg.content} components={markdownComponents} {...citedMarkdown} />
+                  </LessonRail>
+                  : <MarkdownContent content={msg.content} components={isUser && markdownComponents?.strong ? { ...markdownComponents, strong: undefined } : markdownComponents} {...citedMarkdown} />}
               </div>
             )}
           </div>

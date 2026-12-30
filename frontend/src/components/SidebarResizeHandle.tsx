@@ -1,6 +1,6 @@
 import { t, useLocale } from '@/i18n';
 import { useEffect, useRef } from 'react';
-import { clampSidebarWidth, fullscreenSnapThreshold, MIN_SIDEBAR_WIDTH, sidebarDragPreview, type SidebarDragPreview } from '@/lib/rightSidebarLayout';
+import { clampSidebarWidth, maxSplitWidth, MIN_SIDEBAR_WIDTH, sidebarDragPreview, type SidebarDragPreview } from '@/lib/rightSidebarLayout';
 
 type DragSession = {
   x: number;
@@ -54,7 +54,7 @@ export function SidebarResizeHandle({ width, splitWidth, containerWidth, fullscr
       event.preventDefault();
       if (event.key === 'Enter' || event.key === 'End') { toggleFullscreen(); return; }
       const next = event.key === 'Home' ? MIN_SIDEBAR_WIDTH : (fullscreen ? containerWidth : splitWidth) + (event.key === 'ArrowLeft' ? 24 : -24);
-      const nextFullscreen = event.key === 'ArrowLeft' && next > fullscreenSnapThreshold(containerWidth);
+      const nextFullscreen = event.key === 'ArrowLeft' && next > maxSplitWidth(containerWidth);
       onCommit(nextFullscreen ? splitWidth : clampSidebarWidth(next, containerWidth), nextFullscreen);
     }}
     onPointerDown={event => {

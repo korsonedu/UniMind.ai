@@ -432,7 +432,8 @@ export function useAgentConversation(options: UseAgentConversationOptions) {
       while (remaining > 0 && active() && conversationIdRef.current === id) {
         await new Promise(resolve => setTimeout(resolve, 150));
         const pane = scrollRef.current;
-        if (!readingBranch.current && followScrollRef.current && !document.hidden &&
+        const answering = /[?？]$/.test(content.trimEnd()) && inputValueRef.current.trim();
+        if (!answering && !readingBranch.current && followScrollRef.current && !document.hidden &&
             !pane?.querySelector('[data-board-review]') && (window.getSelection()?.isCollapsed !== false || !pane?.contains(window.getSelection()!.anchorNode))) {
           remaining -= 150;
         }

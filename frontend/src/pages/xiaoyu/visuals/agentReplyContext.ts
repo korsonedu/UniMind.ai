@@ -6,6 +6,7 @@ import { createContext, useContext } from 'react';
 export type CardReply = { message_id: number; card: number; option: number };
 export const AgentReplyContext = createContext<{
   boardText?: string;
+  explainStep?: (message: number, text: string, prerequisite: boolean) => void;
   presenting?: boolean;
   markImportant?: (id: number, important: boolean) => void;
   revise?: (message: number, action: 'edit' | 'explain' | 'regenerate', text: string) => void;

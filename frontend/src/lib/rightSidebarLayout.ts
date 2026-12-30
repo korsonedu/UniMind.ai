@@ -18,14 +18,15 @@ export function clampSidebarWidth(width: number, containerWidth: number) {
 }
 
 export function fullscreenSnapThreshold(containerWidth: number) {
-  // Beyond this width the main pane no longer has a comfortable split layout.
-  return maxSplitWidth(containerWidth);
+  const limit = maxSplitWidth(containerWidth);
+  return limit + Math.min(64, Math.max(0, containerWidth - limit) / 2);
 }
 
 export function sidebarDragPreview(width: number, containerWidth: number): SidebarDragPreview {
   const next = Math.max(0, Math.min(containerWidth, width));
+  const fullscreen = next > fullscreenSnapThreshold(containerWidth);
   return {
-    width: next,
-    snap: next <= COLLAPSE_THRESHOLD ? 'collapse' : next > fullscreenSnapThreshold(containerWidth) ? 'fullscreen' : null,
+    width: fullscreen ? containerWidth : Math.min(next, maxSplitWidth(containerWidth)),
+    snap: next <= COLLAPSE_THRESHOLD ? 'collapse' : fullscreen ? 'fullscreen' : null,
   };
 }

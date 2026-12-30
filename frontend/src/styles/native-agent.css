@@ -260,6 +260,13 @@
 .um-native-chat-bubble.flex-row > div { width: 100%; }
 .um-native-chat-bubble.flex-row-reverse > div { max-width: min(82%, 580px); }
 .um-native-chat-bubble .prose { font-family: var(--um-font-family); font-size: var(--um-font-chat); font-weight: var(--um-weight-regular); line-height: var(--um-line-chat); letter-spacing: .005em; color: var(--um-color-text); }
+.um-lesson-track { position: relative; padding-left: 24px; }
+.um-lesson-track > nav { position: absolute; left: 9px; width: 2px; background: #becbee; }
+.um-lesson-track > nav button { position: absolute; left: 1px; width: 22px; height: 24px; transform: translate(-50%, -50%); display: grid; place-items: center; }
+.um-lesson-track > nav button::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #849ad8; }
+.um-lesson-track > nav button:is(:hover, :focus-visible)::before { background: #4763c9; width: 9px; height: 9px; }
+.um-lesson-track > nav button[aria-current] { filter: drop-shadow(0 1px 1px #11182736) drop-shadow(0 2px 3px #17233d22); }
+.um-lesson-track > nav button[aria-current]::before { background: #80889c; width: 16px; height: 14px; border-radius: 0; clip-path: polygon(0 0, 100% 50%, 0 100%, 24% 50%); }
 .um-ulp-reply .katex { font-size: 1.08em; letter-spacing: normal; }
 .um-ulp-reply .katex-display {
   margin-block: .75em;

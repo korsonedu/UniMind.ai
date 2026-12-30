@@ -1196,6 +1196,13 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
               nativeInputRef.current?.focus({ preventScroll: true });
             },
             selection,
+            explainStep: !canSend ? undefined : (message, excerpt, prerequisite) => {
+              if (loading) chat.stopReply(true);
+              followNextReply();
+              const origin = { message, action: 'explain', excerpt };
+              void doSend(prerequisite ? t('先补充这一步用到的基础知识，再回到这一步。') : t('请用一个更简单的例子解释这一步。'),
+                false, { preserveDraft: true, extras: { chat_materials: { origin } } });
+            },
             markImportant: enableNoteMentions ? chat.markImportant : undefined,
             locate: (id, conversation = conversationId, quote) => {
               const session = sessions.find(row => row.conversationId === conversation);
