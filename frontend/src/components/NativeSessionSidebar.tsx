@@ -414,6 +414,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
                   setExpanded(project.id, true);
                   openIntake?.();
                 }}><MapTrifold size={15} />{t('生成知识图谱')}</ProjectItem>}
+                <ProjectItem onSelect={() => navigate('/xiaoyu?project=' + project.id + '&learning_view=path')}>{t('学习路径')}</ProjectItem>
                 <ProjectItem onSelect={() => setEditing({ id: project.id, name: project.name, instructions: project.instructions || '', files: [] })}><PencilSimple size={15} />{t('项目设置')}</ProjectItem>
                 {moveMenu}
                 <ProjectSeparator /><ProjectItem className="um-agent-menu-danger" disabled={controls.pending || !!queuedDelete} onSelect={() => setDeleting({ projectId: project.id, name: project.name })}><Trash size={15} />{t('删除项目')}</ProjectItem>
