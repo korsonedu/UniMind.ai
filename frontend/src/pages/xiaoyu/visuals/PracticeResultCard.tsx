@@ -34,7 +34,7 @@ export function PracticeResultCard({ payload, snapshot = false }: { payload: Pra
     {active && <div>
       <Progress className="um-visual-result-progress" aria-label={t('批改进度')} max={payload.total_questions || 1}
         value={payload.total_questions > 0 ? payload.graded_count : undefined} />
-      <p className="um-visual-note">{snapshot ? t('这是查询时的批改进度，打开详情查看最新状态。') : t('批改完成后会自动更新，先继续做别的事也可以。')}</p>
+      <p className="um-visual-note">{snapshot ? t('这是查询时的批改进度，打开详情查看最新状态。') : t('批改完成后会自动更新。')}</p>
     </div>}
     {payload.summary_text && !active && <p className="um-visual-note">{payload.summary_text}</p>}
     {payload.weak_points.length > 0 && <div className="um-visual-weak-points"><p>{t('薄弱知识点')}</p><ul>{payload.weak_points.map(point => <li key={point}>{point}</li>)}</ul></div>}

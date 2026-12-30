@@ -352,7 +352,7 @@ export function BlockResourceDrawer({
         <DialogHeader>
           <DialogTitle>📚 权威出处与延伸资源管理 · {block.short_title}</DialogTitle>
           <DialogDescription>
-            {activeAtom ? `当前知识点：${activeAtom.name}` : '查看主线原文切片、管理延伸参考，或按需补充单块外部资源。'}
+            {activeAtom ? `当前知识点：${activeAtom.name}` : t('查看当前知识块的出处，补充延伸资源。')}
           </DialogDescription>
         </DialogHeader>
 

@@ -341,7 +341,7 @@ export const TestSessionPage: React.FC = () => {
                   disabled={currentQ.is_mastered || isSubmitting}
                   onChange={(e) => setAnswers((prev) => ({ ...prev, [currentQ.id]: e.target.value }))}
                   className="um-practice-session-textarea"
-                  placeholder={currentQ.is_mastered ? t('该题已标记掌握，无需填写答案...') : t('在此输入你的分析或计算过程...')}
+                  placeholder={currentQ.is_mastered ? undefined : t('在此输入你的分析或计算过程...')}
                 />
               )}
             </div>

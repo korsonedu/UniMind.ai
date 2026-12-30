@@ -55,8 +55,8 @@ const intakePrompts = [
   '说说你想从哪里开始',
 ];
 
-const toolButton = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-md px-1.5 hover:bg-[var(--um-color-hover)] disabled:opacity-60 data-[state=open]:bg-[var(--um-color-hover)]';
-const removeButton = 'grid size-7 shrink-0 place-items-center rounded-md hover:bg-[var(--um-color-hover)] disabled:opacity-60';
+const toolButton = 'inline-flex min-h-7 shrink-0 items-center gap-1 rounded-[var(--um-radius-control)] px-1.5 hover:bg-[var(--um-color-hover)] disabled:opacity-60 data-[state=open]:bg-[var(--um-color-hover)]';
+const removeButton = 'grid size-7 shrink-0 place-items-center rounded-[var(--um-radius-control)] hover:bg-[var(--um-color-hover)] disabled:opacity-60';
 
 function IntakeChoice<Value extends string>({ label, options, value, onChange, disabled }: {
   label: string;
@@ -68,7 +68,7 @@ function IntakeChoice<Value extends string>({ label, options, value, onChange, d
   const trigger = useRef<HTMLButtonElement>(null);
   const selectedLabel = value ? t(options[value]) : undefined;
   return <div data-selected={!!value}
-    className="inline-flex shrink-0 items-center rounded-md data-[selected=true]:bg-[var(--um-color-context)]">
+    className="inline-flex shrink-0 items-center rounded-[var(--um-radius-control)] data-[selected=true]:bg-[var(--um-color-context)]">
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button ref={trigger} type="button" className={toolButton} disabled={disabled}
@@ -101,7 +101,7 @@ function AnchorChoices<Value extends string>({ label, options, value, onChange, 
     <legend className="mb-2 w-full text-center text-xs font-medium text-[var(--um-color-text-muted)]">{t(label)}</legend>
     {(Object.keys(options) as Value[]).map(option => <button type="button" key={option}
       aria-pressed={value === option} onClick={() => onChange(option)}
-      className="rounded-full border border-[var(--um-color-border)] bg-[var(--um-color-surface)] px-3.5 py-2 text-sm transition-colors hover:border-[var(--um-color-accent)] disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:border-[var(--um-color-accent)] aria-pressed:bg-[var(--um-color-selected)] aria-pressed:text-[var(--um-color-accent)]">
+      className="rounded-[var(--um-radius-control)] border border-[var(--um-color-border)] bg-[var(--um-color-surface)] px-3.5 py-2 text-sm transition-colors hover:border-[var(--um-color-accent)] disabled:cursor-not-allowed disabled:opacity-60 aria-pressed:border-[var(--um-color-accent)] aria-pressed:bg-[var(--um-color-selected)] aria-pressed:text-[var(--um-color-accent)]">
       {t(options[option])}
     </button>)}
   </fieldset>;

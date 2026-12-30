@@ -1,6 +1,6 @@
 import { t, useLocale } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Envelope, Copy, Check } from '@phosphor-icons/react';
 import { toast } from 'sonner';
@@ -31,19 +31,16 @@ export function ContactAdminModal({ open, onOpenChange, planLabel }: ContactAdmi
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[420px] rounded-[2rem] border-none shadow-2xl bg-card p-0 overflow-hidden">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-[420px] bg-card p-0 overflow-hidden">
         <DialogHeader className="px-8 pt-8 pb-2 text-left space-y-2">
           <DialogTitle className="text-xl font-black tracking-tight text-foreground">
             {planLabel ? t('咨询 {0}', { 0: planLabel }) : t('联系 UniMind.ai')}
           </DialogTitle>
-          <DialogDescription className="text-[13px] font-medium text-muted-foreground leading-relaxed">
-            {t('账号、学习服务或小宇使用问题，请通过邮箱联系我们。')}
-          </DialogDescription>
         </DialogHeader>
 
         <div className="px-8 py-4 space-y-3">
           {/* Email */}
-          <div className="flex items-center gap-4 p-4 rounded-2xl bg-unimind-bg-secondary">
+          <div className="flex items-center gap-4 p-4 rounded-xl bg-unimind-bg-secondary">
             <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
               <Envelope className="h-5 w-5 text-primary" />
             </div>
@@ -54,7 +51,7 @@ export function ContactAdminModal({ open, onOpenChange, planLabel }: ContactAdmi
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8 rounded-lg shrink-0"
+              className="h-8 w-8 shrink-0"
               aria-label={copied === '邮箱' ? t('邮箱已复制') : t('复制邮箱')}
               onClick={() => copyText(CONTACT_EMAIL, t('邮箱'))}
             >
@@ -66,7 +63,7 @@ export function ContactAdminModal({ open, onOpenChange, planLabel }: ContactAdmi
         <div className="px-8 pb-8 pt-2">
           <Button
             variant="outline"
-            className="w-full h-11 rounded-xl text-sm font-bold"
+            className="w-full h-11 text-sm font-bold"
             onClick={() => onOpenChange(false)}
           >
             {t('我知道了')}

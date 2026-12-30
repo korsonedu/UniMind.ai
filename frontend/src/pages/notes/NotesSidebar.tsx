@@ -241,7 +241,7 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <button type="button" className="um-notes-switch" data-graph-note={!pickerOpen && note?.id || undefined} aria-label={pickerOpen ? t('返回当前笔记') : t('切换笔记')} aria-expanded={pickerOpen} aria-controls="um-notes-picker" disabled={disabled} onClick={togglePicker}>
         <span>{pickerOpen ? t('返回当前笔记') : displayed.title || t('随手记')}</span>{pickerOpen ? <ArrowLeft size={14} /> : <CaretDown size={14} />}
       </button>
-      <span>{pickerOpen ? t('切换笔记') : note ? t('继续记录') : t('输入后自动保存')}</span>
+      {!pickerOpen && !note && <span>{t('输入后自动保存')}</span>}
     </div></>}
     {(message || error) && <div role="alert" className="notes-save-error">{error || message}<button type="button" disabled={disabled} onClick={() => void run(() => {})}>{t('重试保存')}</button></div>}
     <div ref={content} className="um-notes-sidebar-content" hidden={pickerOpen && !readingNote}
@@ -264,12 +264,10 @@ export default function NotesSidebar({ userId, initialNoteId, openRequest, visib
       <div className="um-notes-results">{matches.map(item => <button type="button" className="um-notes-result" data-graph-note={item.id} key={item.id} aria-current={note?.id === item.id ? 'true' : undefined} disabled={disabled} onClick={() => void open(item.id)}>
         <div><strong>{item.title || t('未命名笔记')}</strong>{note?.id === item.id ? <Check size={15} /> : item.is_favorite && <Star size={13} />}</div>
         <span>{item.content.replace(/[#*`>]/g, '').slice(0, 100) || t('还没有正文')}</span><small>{new Date(item.updated_at).toLocaleDateString(getLocale(), { month: 'short', day: 'numeric' })}</small>
-      </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p><span>{search ? t('换个关键词，或新建一篇记录。') : t('点击右上角的 +，开始记录。')}</span></div>}</div>
+      </button>)}{!matches.length && <div className="um-notes-picker-empty"><FileText size={28} /><p>{search ? t('没有找到相关笔记') : pickerView === 'favorite' ? t('还没有收藏的笔记') : t('还没有笔记')}</p>{search ? <span>{t('换个关键词试试。')}</span> : pickerView === 'all' && <span>{fullScreen ? t('点击 +，开始记录。') : t('点击右上角的 +，开始记录。')}</span>}</div>}</div>
     </section>}
     {!pickerOpen && listError && <p className="um-notes-list-error">{listError}<button type="button" onClick={() => setRefresh(value => value + 1)}>{t('刷新')}</button></p>}
     <footer className="um-notes-sidebar-footer" data-saved={fullScreen && !!note && !loading && !message && !error && !dirty && status === '已保存' || undefined}><NoteSaveStatus failed={!!(message || error)}
-      label={loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')} />{fullScreen
-      ? <button type="button" aria-label={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={21} /></button>
-      : <span>{t('关闭侧栏可继续学习')}</span>}</footer>
+      label={loading ? t('正在加载…') : creating ? t('正在创建…') : message || error ? t('内容已保留，尚未保存') : note ? t(status) : t('尚未创建笔记')} />{fullScreen && <button type="button" aria-label={t('新建笔记')} disabled={disabled} onClick={() => void newNote()}><Plus size={21} /></button>}</footer>
   </aside>;
 }

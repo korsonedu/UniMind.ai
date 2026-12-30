@@ -105,7 +105,7 @@ export function CoursePortal({ courses, progress, loading, error, activity, acti
   const upcoming = [...queued, ...nextCourses].filter(course => course.id !== lastCourse?.id).slice(0, 3);
   const activityUnavailable = !activity || !!activityError;
   const queueDisabled = (course: Course) => queueLoading || !!queueError || queuePending.includes(course.id);
-  const queueButton = (course: Course) => <button type="button" className="um-portal-icon-button" disabled={queueDisabled(course)} aria-label={`${queueIds.has(course.id) ? t('移出稍后观看') : t('加入稍后观看')}：${course.title}`} title={queueIds.has(course.id) ? t('移出稍后观看') : t('加入稍后观看')} onClick={() => onQueueChange(course, queueIds.has(course.id))}>{queueIds.has(course.id) ? <Check size={16} /> : <Plus size={16} />}</button>;
+  const queueButton = (course: Course) => <button type="button" className="um-portal-icon-button" disabled={queueDisabled(course)} aria-label={`${queueIds.has(course.id) ? t('移出稍后观看') : t('加入稍后观看')}：${course.title}`} title={queueIds.has(course.id) ? t('移出稍后观看') : t('加入稍后观看')} onClick={() => onQueueChange(course, queueIds.has(course.id))}>{queueIds.has(course.id) ? <X size={16} /> : <Plus size={16} />}</button>;
 
   return <div className="um-course-content um-course-portal">
     <CheckInFireworks burst={checkInBurst} />

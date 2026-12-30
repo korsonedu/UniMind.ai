@@ -23,7 +23,7 @@ export function CreateQuestionBankDialog({ sources, selected, busy, error, onClo
   const title = customTitle ?? ready.find(source => source.id === questions[0])?.title.slice(0, 240) ?? '';
   const toggle = (ids: string[], id: string) => ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 
-  return <QuestionBankDialog title={t('新建电子题库')} description={t('选择题目资料，可另选一份或多份答案与解析资料。')} busy={busy} onClose={onClose}>
+  return <QuestionBankDialog title={t('新建电子题库')} description={t('答案和解析可另选多份资料。')} busy={busy} onClose={onClose}>
     <form className="qbank-form" onSubmit={event => {
       event.preventDefault();
       if (busy || !questions.length) return;

@@ -140,9 +140,9 @@ export default function ProjectSections({ controls, onCreateProject, children }:
       {ungrouped.map(renderProject)}
     </div>
     <Dialog.Root open={!!editing} onOpenChange={open => { if (!open && !pending) setEditing(null); }}>
-      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay" /><Dialog.Content className="um-native-agent um-agent-project-dialog">
+      <Dialog.Portal><Dialog.Overlay className="um-agent-project-overlay" /><Dialog.Content {...(editing?.id !== undefined && { 'aria-describedby': undefined })} className="um-native-agent um-agent-project-dialog">
         <Dialog.Title>{editing?.id === undefined ? t('新建分区') : t('重命名分区')}</Dialog.Title>
-        <Dialog.Description>{t('把相关项目放在一起，方便查找。')}</Dialog.Description>
+        {editing?.id === undefined && <Dialog.Description>{t('把相关项目放在一起，方便查找。')}</Dialog.Description>}
         {editing && <form onSubmit={async event => {
           event.preventDefault();
           if (!duplicate && editing.name.trim() && await controls.saveSection(editing.name.trim(), editing.id)) setEditing(null);

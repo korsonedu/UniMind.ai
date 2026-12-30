@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MorphButton, type MorphButtonStatus } from '@/components/ui/morph-button';
 import { Switch } from '@/components/ui/switch';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
@@ -554,10 +554,9 @@ export const Settings: React.FC = () => {
       </div>}
     </main>
     <Dialog open={!!editing} onOpenChange={open => { if (!open && !busy) closeEditor(); }}>
-      <DialogContent compact={editing !== 'profile'} showClose={!busy} className="um-settings-edit-dialog">
+      <DialogContent aria-describedby={undefined} compact={editing !== 'profile'} showClose={!busy} className="um-settings-edit-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg">{editing === 'profile' ? t("修改个人资料") : editing === 'email' ? t("修改邮箱") : t(noPassword ? '设置密码' : '修改密码')}</DialogTitle>
-          <DialogDescription>{t("保存后更新账户资料，取消不会更改当前信息。")}</DialogDescription>
         </DialogHeader>
         {editing === 'profile' && <form onSubmit={event => void handleSaveProfile(event)}>
           <h3 className="um-settings-group-title">{t("个人信息")}</h3>
