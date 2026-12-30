@@ -465,7 +465,9 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
       <TreeStructure size={28} /><h2>{t('在项目中制定学习路径')}</h2>
       <p>{project && <>{t('当前项目使用自由对话。')} </>}{t('新建学习项目后，在对话里告诉小宇你想学什么。')}</p>
     </>}
-    <Link className={mobile && project ? 'um-agent-button' : 'um-agent-button um-agent-button-primary'} to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>
+    {project ? <button className="um-agent-button um-agent-button-primary" disabled={busy}
+      onClick={async () => { if (await act('enable_planning')) show('path'); }}>{t('在当前项目制定学习路径')}</button>
+      : <Link className="um-agent-button um-agent-button-primary" to="/xiaoyu?new=project&planning=1">{t('新建学习项目')}</Link>}
     {!mobile && <>{knowledgeEntry}{studyEntry}</>}
     {project?.memory_connectors &&
       <LearningMemorySources key={`sources:${project.project_id}`} projectId={project.project_id} />
@@ -540,7 +542,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
         {allDone && <button className="um-agent-button um-agent-button-primary" onClick={() => show('report')}>{t('查看学习成果报告')}<ArrowRight size={16} /></button>}
       </> : view.kind === 'knowledge' ?
         <LearningKnowledgeView project={project} selected={node} onSelect={selectNode} tasks={tasks} tasksLoading={loadingTasks} onStudy={ask} onTask={openTask}
-          onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage}
+          onEnablePlanning={() => void act('enable_planning')} onBack={() => show(pending ? 'proposal' : 'path')} onProposal={() => show('proposal')} onLocateStage={locateStage}
           onOpenGraph={onOpenKnowledgeGraph} onOpenIntake={onOpenKnowledgeIntake} />
       : <>
         <header className="um-path-overview">
@@ -654,6 +656,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
               }}>
                 <summary aria-current={isCurrent ? 'step' : undefined}>
                   <span className="um-path-stage-heading"><strong>{stage.title}</strong>
+                    {stage.priority && <small>{t({ required: '必须掌握', recommended: '建议了解', explore: '进一步探索' }[stage.priority])}</small>}
                     {!proposal && <small>{t(stageLabels[status])}</small>}
                   </span><CaretDown size={14} />
                 </summary>
@@ -672,6 +675,8 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
                     node={item} multipleNodes={structuredNodes.length > 1} tree={tree}
                     onPractice={(atom, step) => ask(atomPracticePrompt(stage.title, step, atom),
                       { stage_id: stage.id, node_id: item.id, version_id: visibleVersionId })} />)}
+                  {(proposal || !isCurrent) && <button className="um-agent-button" disabled={busy}
+                    onClick={() => ask(t('我想先试学「{0}」。请从一个具体例子开始，保留原来的学习安排。', { 0: stage.title }))}>{t('先试学')}</button>}
                   {stage.task && <section><h4>{t('学习与练习')}</h4><MarkdownContent content={stage.task} /></section>}
                   {(!!resources.length || !!anchors?.size || !proposal && !!recommended.length) && <section><h4>{t('课程与资料')}</h4>
                     {!proposal && <CourseLinks links={recommended} />}
@@ -750,7 +755,7 @@ export function LearningPathCanvas({ workspace, messages, conversationId, onOpen
         : project.status === 'paused' ? <button className="um-agent-button um-agent-button-primary" disabled={busy} onClick={() => void act('resume')}>{t('恢复学习')}<ArrowRight size={16} /></button>
         : nextStage ? <button className="um-agent-button um-agent-button-primary" disabled={busy || loadingTasks || taskQuery.isError} onClick={() => void continueStage()}>
           {stageLabel}<ArrowRight size={16} /></button>
-        : pendingDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => openTask(pendingDiagnostic.id)}>{taskAction(pendingDiagnostic, '打开摸底小测')}<ArrowRight size={16} /></button>
+        : pendingDiagnostic ? <><button className="um-agent-button" onClick={() => ask(t('跳过摸底，根据已有信息制定学习计划，等我确认。'))}>{t('跳过摸底')}</button><button className="um-agent-button um-agent-button-primary" onClick={() => openTask(pendingDiagnostic.id)}>{taskAction(pendingDiagnostic, '打开摸底小测')}<ArrowRight size={16} /></button></>
         : latestDiagnostic ? <button className="um-agent-button um-agent-button-primary" onClick={() => generatePath(latestDiagnostic)}>{t('生成学习路径')}<ArrowRight size={16} /></button>
         : <button className="um-agent-button um-agent-button-primary" disabled={!!plannedGoal && (loadingTasks || taskQuery.isError)} onClick={() => plannedGoal
           ? ask(t('请根据这个项目的目标和已有学习记录，帮我确定起点和学习路径。')) : prefill(t('我想系统学习'))}>

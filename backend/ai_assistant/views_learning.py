@@ -55,7 +55,7 @@ class ProjectLearningView(APIView):
 
     def patch(self, request, pk):
         project = get_object_or_404(ConversationProject, pk=pk, user=request.user)
-        if request.data.get('action') not in ('pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'reminders', 'focus'):
+        if request.data.get('action') not in ('enable_planning', 'pause', 'resume', 'complete', 'schedule', 'accept', 'reject', 'reminders', 'focus'):
             raise serializers.ValidationError('学习进展通过当前项目对话记录。')
         data = change_learning(project, request.data, language=request_language(request))
         data['knowledge'] = with_project_source_anchors(project, data['knowledge'])

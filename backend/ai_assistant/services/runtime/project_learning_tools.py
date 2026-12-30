@@ -12,6 +12,7 @@ def text(description=''):
 
 
 stage = obj({'id': text('稳定编号，字母数字下划线'), 'title': text(), 'outcome': text('阶段完成时能做到什么'),
+             'priority': {'enum': ['required', 'recommended', 'explore'], 'description': '相对目标必须掌握、建议了解、进一步探索'},
              'task': text('当前可实际开始的学习任务'),
              'prerequisites': {'type': 'array', 'items': text('排在之前的阶段编号')},
              'sources': {'type': 'array', 'items': text('find_learning_resources 实际读取后返回的来源 id')},

@@ -123,11 +123,11 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const personalSpace = isPersonalWorkspace();
   const newAction = searchParams.get('new');
   const fromChat = searchParams.get('from');
-  const createFrom = (session: ConversationSession) => {
+  const createFrom = (session: ConversationSession, planning = !personalSpace) => {
     const files = personalSpace && session.id === activeSessionId ? projectFiles : [];
     const name = files[0]?.name.replace(/\.[^.]+$/, '') || session.title || session.label;
     setSearchOpen(false);
-    setEditing({ conversationId: session.conversationId, name: name.slice(0, 60), instructions: '', files, planning: !personalSpace });
+    setEditing({ conversationId: session.conversationId, name: name.slice(0, 60), instructions: '', files, planning });
   };
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
   const commitDelete = useEffectEvent(async (target: DeleteTarget) => {
@@ -162,7 +162,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
       if (!claimMenuRequest(location.key)) return;
       if (newAction === 'chat') onNew();
       else if (fromChat) {
-        if (current?.conversationId === fromChat && !current.projectId) createFrom(current);
+        if (current?.conversationId === fromChat && !current.projectId) createFrom(current, true);
         else toast.error(t('请从当前自由对话新建项目。'));
       } else setEditing({ name: '', instructions: '', files: [], planning: planNewProject });
       setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); next.delete('from'); return next; }, { replace: true });

@@ -476,10 +476,13 @@ def run_turn(user, message, chat_context, emit, *, source, check_active, workben
         return text, [card], None, None, None, {}
     plan_action = plain_turn and bool(PLAN_ACTION.fullmatch(message.strip()))
     if plan_action and 'plan_learning_project' not in allowed_names:
-        text = ('This chat can outline a plan, but cannot save it or schedule reminders. Open a learning project to save it.'
-                if english else '这里可以接着讨论学习安排。要保存计划，请先进入已开启规划的学习项目。提醒需要单独开启。')
-        card = data_card('Learning project' if english else '学习项目', [],
-                         ('New learning project' if english else '新建学习项目', '/xiaoyu?new=project&planning=1'))
+        if project_id:
+            text = 'You can enable planning in this project.' if english else '可以在当前项目中制定学习路径，保留已有讨论和资料。'
+            target = ('Learning path' if english else '查看学习路径', f'/xiaoyu?project={project_id}&learning_view=path')
+        else:
+            text = 'You can keep this conversation when creating a project.' if english else '新建项目后可以接着这段讨论制定学习路径。'
+            target = ('New learning project' if english else '用这段对话新建项目', f'/xiaoyu?new=project&planning=1&from={current.conversation_id}')
+        card = data_card('Learning project' if english else '学习项目', [], target)
         return text, [{'tool': 'project_entry', **card}], None, None, None, {}
     if (plan_action or (resume and not inline)) and isinstance(snapshot, dict) and snapshot.get('pending_plan'):
         text = ('A plan is waiting for your review.' if english else '已有一份待确认的方案，请先查看并选择是否采用。')

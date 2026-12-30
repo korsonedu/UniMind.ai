@@ -40,6 +40,7 @@ class StageSerializer(serializers.Serializer):
     id = serializers.RegexField(r'^[a-zA-Z0-9_-]{1,60}$')
     title = serializers.CharField(max_length=200)
     outcome = serializers.CharField(max_length=2000)
+    priority = serializers.ChoiceField(choices=['required', 'recommended', 'explore'], required=False)
     task = serializers.CharField(max_length=3000, allow_blank=True, default='')
     prerequisites = serializers.ListField(child=serializers.CharField(max_length=60), max_length=20, default=list)
     sources = serializers.ListField(child=serializers.CharField(max_length=60), max_length=10, default=list)
@@ -168,9 +169,11 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         raise LearningConflict()
     event = {'reason': str(data.get('reason', ''))[:2000]}
     review_at = data.get('review_at') if not model and action in ('reminders', 'complete') else None
-    if not state.planning_enabled:
+    if action == 'enable_planning' and not model:
+        state.planning_enabled = True
+    elif not state.planning_enabled:
         raise ValidationError('当前项目使用自由对话。')
-    if action == 'focus' and not model:
+    elif action == 'focus' and not model:
         from django.shortcuts import get_object_or_404
         from ai_assistant.services.facts.learning_tasks import available_project_tasks
         task_id = serializers.UUIDField().run_validation(data.get('task_id'))
@@ -202,7 +205,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
         known_sources = {item['id'] for item in state.resources}
         if any(not set(stage['sources']).issubset(known_sources) for stage in plan['stages']):
             raise ValidationError('计划只能引用当前项目实际读取过的来源。')
-        if data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
+        if (model and not state.plan) or data.get('require_confirmation') or _major(state.plan, plan) or (state.plan and data.get('major_change')):
             state.pending_plan = {'plan': plan, 'reason': event['reason'], 'base_revision': state.revision}
             if plan.get('knowledge_path'):
                 from ai_assistant.services.state.knowledge.knowledge_path import owned_version
@@ -306,7 +309,7 @@ def change_learning(project, data, *, message=None, model=False, language='zh-CN
                 'followup_at': state.followup_at.isoformat() if state.followup_at else None,
                 'resume_at': state.resume_at.isoformat() if state.resume_at else None,
                 'notice': '安排通过校验，将随本轮成功答复保存。请简短说明拟采用的安排。'}
-    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus') and state.pending_plan:
+    if action not in ('plan', 'accept', 'reject', 'reminders', 'focus', 'enable_planning') and state.pending_plan:
         state.pending_plan = {}
     state.revision += 1
     state.save()

@@ -78,7 +78,7 @@ export interface LearningKnowledge {
   evidence?: { task_id?: string; event_id: number; conversation_id: string | null; label_source?: string; exam_id?: number; source: string; question: string; rubric: string; quote: string; reason: string; outcome: 'success' | 'failure' | 'unclear'; assistance: string; node_id: string; mode: 'apply' | 'transfer'; at: string }[];
 }
 
-export interface LearningStage { knowledge_nodes?: string[]; id: string; title: string; outcome: string; task: string; prerequisites: string[]; sources: string[]; }
+export interface LearningStage { priority?: 'required' | 'recommended' | 'explore'; knowledge_nodes?: string[]; id: string; title: string; outcome: string; task: string; prerequisites: string[]; sources: string[]; }
 export interface LearningTask {
   is_current?: boolean; stage_id: string;
   id: string; title: string; instructions: string; node_id: string; version_id: number | null;
