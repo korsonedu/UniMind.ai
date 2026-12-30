@@ -3,6 +3,8 @@
 import hashlib
 import json
 
+from django.db import transaction
+from django.utils import timezone
 from django.db.models import Count, Q, Sum
 from rest_framework.exceptions import APIException, ValidationError
 
@@ -249,13 +251,45 @@ def _kp_breakdown(results: list[dict]) -> list[dict]:
     ]
 
 
+@transaction.atomic
+def confirm_review(review, reviewer):
+    from users.permissions import is_platform_admin
+    from rest_framework.exceptions import PermissionDenied
+    from ai_assistant.services.facts.learning_tasks import sync_task_result
+    if not is_platform_admin(reviewer):
+        raise PermissionDenied()
+    current = type(review).objects.select_for_update().get(pk=review.pk)
+    if current.reviewed_at:
+        return
+    exam = QuizExam.objects.select_for_update().get(pk=current.result.exam_id)
+    result = exam.results.select_for_update().get(pk=current.result_id, status='graded')
+    if not 0 <= review.score <= result.max_score or result.score != current.original_score:
+        raise ValidationError('评分已变化或分数超出范围，请核对原答。')
+    review.reviewer, review.reviewed_at = reviewer, timezone.now()
+    review.save(update_fields=['reviewer', 'reviewed_at', 'score', 'feedback'])
+    result.score, result.feedback = review.score, review.feedback
+    result.is_correct = result.max_score > 0 and result.score / result.max_score >= .6
+    if result.score != current.original_score:
+        result.error_type, result.error_metadata = '', {}
+    result.save(update_fields=['score', 'feedback', 'is_correct', 'error_type', 'error_metadata'])
+    exam.total_score = exam.results.filter(status='graded').aggregate(total=Sum('score'))['total']
+    exam.save(update_fields=['total_score'])
+    sync_task_result(result, corrected=True)
+
+
 def exam_result_payload(exam: QuizExam, include_results: bool = True) -> dict:
-    results = list(exam.results.select_related('question__knowledge_point').order_by('position', 'id'))
+    results = list(exam.results.select_related('question__knowledge_point', 'practice_review').order_by('position', 'id'))
     return _exam_result_payload(exam, results, include_results)
 
 
 def _exam_result_payload(exam, results, include_results=True):
     payload_results = [question_result_payload(result) for result in results]
+    if include_results:
+        for row, result in zip(payload_results, results):
+            review = getattr(result, 'practice_review', None)
+            if review:
+                row['review'] = {'reviewed': bool(review.reviewed_at), 'reason': review.reason,
+                                 'original_score': review.original_score, 'original_feedback': review.original_feedback}
     graded = [item for item in payload_results if item['status'] == 'graded']
     total_score = sum(item['score'] for item in graded)
     max_score = sum(item['max_score'] for item in graded)

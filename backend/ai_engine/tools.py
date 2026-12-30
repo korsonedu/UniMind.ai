@@ -154,7 +154,7 @@ GRADING_RESULT_SCHEMA = {
     "type": "object",
     "properties": {
         "score": {"type": "number", "description": "得分 (0 到 max_score)"},
-        "feedback": {"type": "string", "description": "判分依据和深度解析"},
+        "feedback": {"type": "string", "description": "简短批改反馈，解法另放 analysis"},
         "analysis": {"type": "string", "description": "标准答案（满分示范作答）"},
         "memorix_rating": {
             "type": "integer", "minimum": 1, "maximum": 4,

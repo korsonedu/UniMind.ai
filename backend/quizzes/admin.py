@@ -1,6 +1,7 @@
+from django import forms
 from django.contrib import admin
 from core.admin_base import InstitutionContentAdmin, PlatformModelAdmin, ReadOnlyPlatformAdmin
-from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult,
+from .models import (KnowledgePoint, Question, QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult, PracticeReview,
                      KnowledgeEdge, ContentPipelineTask, PromptTemplateVersion, MemorixFieldConfig,
                      MisconceptionCatalog, QuestionDistractorDiagnosis, MarketplaceListing, StudentHealthSnapshot)
 
@@ -64,6 +65,47 @@ class QuestionDistractorDiagnosisAdmin(PlatformModelAdmin):
 
 # 注册其他模型
 admin.site.register([QuizAttempt, UserQuestionStatus, QuizExam, ExamQuestionResult], PlatformModelAdmin)
+
+
+class PracticeReviewForm(forms.ModelForm):
+    class Meta:
+        model = PracticeReview
+        fields = ('score', 'feedback')
+
+    def clean_score(self):
+        score = self.cleaned_data['score']
+        if score is None or not 0 <= score <= self.instance.result.max_score:
+            raise forms.ValidationError('复核分数必须在零分与本题满分之间。')
+        return score
+
+
+@admin.register(PracticeReview)
+class PracticeReviewAdmin(PlatformModelAdmin):
+    form = PracticeReviewForm
+    list_display = ('id', 'requested_at', 'original_score', 'score', 'reviewed_at')
+    list_filter = (('reviewed_at', admin.EmptyFieldListFilter),)
+    readonly_fields = ('result', 'question', 'answer', 'reason', 'original_score', 'original_feedback', 'requested_at', 'reviewer', 'reviewed_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return super().has_change_permission(request, obj) and not (obj and obj.reviewed_at)
+
+    @admin.display(description='题目和评分依据')
+    def question(self, obj):
+        return obj.result.question_snapshot
+
+    @admin.display(description='原答')
+    def answer(self, obj):
+        return obj.result.user_answer
+
+    def save_model(self, request, obj, form, change):
+        from .services.practice_results import confirm_review
+        confirm_review(obj, request.user)
 
 
 @admin.register(ContentPipelineTask, PromptTemplateVersion)

@@ -208,7 +208,11 @@ def validate_task_submission(user, task_id, submission_id, questions_data, assis
                 version_id = current
         _validate_path(task.project, version_id, task.node_id, task.stage_id, task.purpose)
     elif task.assistance != assistance:
-        raise ValidationError('已提交任务不能更换辅助情况。')
+        from quizzes.models import PracticeSubmission
+        receipt = PracticeSubmission.objects.filter(user=user, session_id=submission_id).first()
+        changes = receipt.response.get('assistance_history') if receipt else None
+        if not changes or changes[0]['previous'] != assistance:
+            raise ValidationError('已提交任务不能更换辅助情况。')
     if not task.definition and [int(item['question_id']) for item in questions_data] != task.question_ids:
         raise ValidationError('请按原顺序提交任务内全部题目。')
     if task.exam_id:
@@ -231,7 +235,7 @@ def _summary_label(task):
     return 'objective_answer_key'
 
 
-def sync_task_result(result):
+def sync_task_result(result, *, corrected=False):
     if result.status != 'graded':
         return
     task = ProjectLearningTask.objects.select_related('project').filter(exam_id=result.exam_id).first()
@@ -252,9 +256,12 @@ def sync_task_result(result):
         request_key=hashlib.sha256(f'exam_result:{result.pk}'.encode()).hexdigest(),
         defaults={'project': task.project, 'kind': 'assessment', 'content': content},
     )
-    if not created:
+    if not created and not corrected:
         return
-    if task.strategy_use_id:
+    if not created:
+        event.content = {**event.content, **content}
+        event.save(update_fields=['content'])
+    if created and task.strategy_use_id:
         from ai_assistant.services.facts.teaching_sidecar import observe, record_task_outcome
         observe(record_task_outcome, task, result, event)
 

@@ -12,7 +12,7 @@ from rest_framework.views import APIView
 from ai_assistant.services.ulr_config import ulr_enabled
 from core.analytics import record_event
 from quizzes.ai_workflow import exam_answer_question_ids, validate_exam_answers
-from quizzes.models import ExamQuestionResult, PracticeSubmission, QuizExam
+from quizzes.models import ExamQuestionResult, PracticeReview, PracticeSubmission, QuizExam
 from quizzes.services.exam_grading_state import can_resume_grading, exam_submission_complete, lock_grading_for_recovery
 from quizzes.services.practice_results import (
     exam_history_items,
@@ -103,7 +103,7 @@ class SubmitExamView(APIView):
             from ai_assistant.services.language import request_language
             from quizzes.services.assessment_evidence import question_mastery_points
             points = question_mastery_points(questions.values())
-            mastery_assistance = assistance if task else None
+            mastery_assistance = assistance if task or prepared else None
             if task and assistance in ('independent', 'hint'):
                 from ai_assistant.services.facts.learning_diagnostics import excluded_tasks, read_sources
                 if excluded_tasks(read_sources(task.project, [str(task.pk)])):
@@ -141,6 +141,7 @@ class SubmitExamView(APIView):
             response = {'status': 'processing', 'exam_id': exam.id, 'total_questions': len(questions_data)}
             if prepared:
                 response['practice_positions'] = positions
+                response['assistance'] = assistance
                 prepared.answers_hash = answers_hash
                 prepared.response = response
                 prepared.save(update_fields=['answers_hash', 'response'])
@@ -194,10 +195,42 @@ class ExamSubmissionView(APIView):
         exam = get_object_or_404(QuizExam, user=request.user, pk=saved.get('exam_id'))
         task = getattr(exam, 'learning_task', None)
         positions = saved.get('practice_positions')
-        return Response({'exam_id': exam.pk, **({'assistance': task.assistance} if task else {}), 'answers': [
+        return Response({'exam_id': exam.pk, 'assistance': task.assistance if task else saved.get('assistance'), 'answers': [
             {'position': positions[item.position - 1] if positions else item.position, 'answer': item.user_answer}
             for item in exam.results.order_by('position', 'id')
         ]})
+
+    @transaction.atomic
+    def patch(self, request, submission_id):
+        receipt = get_object_or_404(PracticeSubmission.objects.select_for_update(), user=request.user, session_id=submission_id)
+        exam = get_object_or_404(QuizExam.objects.select_for_update(), user=request.user,
+                                 pk=receipt.response.get('exam_id'), status__in=['completed', 'partial'])
+        task = getattr(exam, 'learning_task', None)
+        if not receipt.response.get('practice_positions') and not (task and task.project.user_id == request.user.pk):
+            raise serializers.ValidationError('请从原随堂练习或学习任务进入。')
+        if 'assistance' in request.data:
+            value = serializers.ChoiceField(choices=['independent', 'hint', 'guided', 'unknown']).run_validation(request.data['assistance'])
+            previous = task.assistance if task else receipt.response.get('assistance', 'unknown')
+            if value != previous:
+                receipt.response.setdefault('assistance_history', []).append({'previous': previous, 'at': timezone.now().isoformat()})
+                receipt.response['assistance'] = value
+                receipt.save(update_fields=['response'])
+                # A retrospective declaration alone cannot certify independent performance.
+                exam.mastery_assistance = value if value in ('unknown', 'guided') else 'unknown'
+                exam.save(update_fields=['mastery_assistance'])
+                if task:
+                    from ai_assistant.services.facts.learning_tasks import sync_task_result
+                    task.assistance = value
+                    task.save(update_fields=['assistance'])
+                    for result in exam.results.filter(status='graded'):
+                        sync_task_result(result, corrected=True)
+            return Response({'assistance': value})
+        position = serializers.IntegerField(min_value=1).run_validation(request.data.get('position'))
+        reason = serializers.CharField(max_length=1000).run_validation(request.data.get('reason'))
+        result = get_object_or_404(exam.results, status='graded', position=position)
+        review, created = PracticeReview.objects.get_or_create(result=result, defaults={
+            'reason': reason, 'original_score': result.score, 'original_feedback': result.feedback})
+        return Response({'reviewed': bool(review.reviewed_at)}, status=201 if created else 200)
 
 
 class ExamStatusView(APIView):

@@ -43,6 +43,7 @@ interface Draft {
   answers: Record<number, string>;
   notes: Record<number, string>;
   skipped?: Record<number, string>;
+  ended?: boolean;
   index: number;
   examId: number | null;
   submitted: boolean;
@@ -58,6 +59,7 @@ export interface PracticeResult {
   correct_count: number;
   label_source?: string;
   results: { position: number; status: string; score: number; max_score: number;
+    review?: { reviewed: boolean; reason: string; original_score: number; original_feedback: string };
     question_id?: number | null; question_text?: string; user_answer?: string; misconception_label?: string;
     is_correct: boolean; label_source?: string; correct_answer: string; feedback: string; analysis: string }[];
 }
@@ -79,7 +81,7 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
     }
     catch { return empty; }
   });
-  const [active, setActive] = useState(true);
+  const [active, setActive] = useState(!draft.ended);
   const workspaceActive = useContext(WorkspaceActiveContext);
   const { mobileLearning, conversationId, quoteMessage } = useAgentReply();
   const submittedHere = useRef<{ examId: number; conversationId?: string } | null>(null);
@@ -171,6 +173,21 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   const modelEvaluation = gradeSource === 'model_rubric_grade';
   const modelResult = result?.label_source === 'model_rubric_grade' || result?.label_source === 'mixed' || (!result?.label_source && modelEvaluation);
 
+  const amend = async (change: { assistance: string } | { position: number; reason: string }) => {
+    if (inFlight.current) return;
+    submittedHere.current = null;
+    inFlight.current = true;
+    setSubmitting(true);
+    setError('');
+    try {
+      await api.patch('/quizzes/submissions/' + payload.practice_id + '/', change);
+      if ('assistance' in change) setDraft(previous => ({ ...previous, assistance: change.assistance }));
+      await detail.refetch();
+      onResult?.();
+    } catch (failure) {
+      setError(formatApiErrorToast(failure, t('保存失败，请重试。')));
+    } finally { inFlight.current = false; setSubmitting(false); }
+  };
   const activate = () => {
     if (!locked) window.dispatchEvent(new CustomEvent('unimind:practice-active', { detail: storageKey }));
   };
@@ -187,7 +204,8 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
       try { localStorage.setItem(storageKey, JSON.stringify(submitted)); } catch { /* 继续提交。 */ }
       const { data } = await api.post('/quizzes/submit-exam/', {
         submission_id: payload.practice_id,
-        ...(payload.learning_task_id ? { learning_task_id: payload.learning_task_id, assistance: draft.assistance } : {}),
+        ...(payload.learning_task_id ? { learning_task_id: payload.learning_task_id } : {}),
+        ...((ordinary || payload.learning_task_id) && { assistance: draft.assistance }),
         answers: questions.map(item => ({ question_id: item.id, answer: draft.answers[item.id] })),
       });
       const examId = Number(data.exam_id);
@@ -204,6 +222,10 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
   };
 
   if (!question) return null;
+  if (ordinary && draft.ended && !draft.examId) return <div className="flex items-center gap-3 text-sm">
+    <span>{payload.title} · {t('练习已结束')} {answeredCount}/{questions.length}</span>
+    <button className="text-primary" onClick={() => { setDraft({ ...draft, ended: false }); activate(); }}>{t('继续练习')}</button>
+  </div>;
 
   return <section data-chat-practice={!!mobileLearning || undefined} data-single-question={questions.length === 1 || undefined} className="um-inline-practice" aria-label={payload.title || t('随堂练习')}
     onPointerDownCapture={() => { submittedHere.current = null; }}
@@ -213,6 +235,8 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
     }}>
     <header className="um-inline-practice-header">
       <div><span className="um-inline-practice-caption">{payload.response_type && payload.response_type !== 'objective' ? t('开放成果') : t('随堂练习')} · {questions.length} {t('项')}</span><h3>{payload.title || t('随堂练习')}</h3></div>
+      {ordinary && !locked && <button type="button" className="um-inline-practice-text-button"
+        onClick={() => { setActive(false); setDraft({ ...draft, ended: true }); }}>{t('结束练习')}</button>}
       {!locked && <button type="button" data-practice-toggle className="um-inline-practice-text-button" onClick={() => {
         if (active) setActive(false); else activate();
       }}>{active ? t('暂停练习') : t('开始／继续')}</button>}
@@ -264,18 +288,35 @@ export function PracticeQuizCard({ payload, onResult }: { payload: PracticePaylo
               {itemResult.correct_answer && <MarkdownContent content={processMathContent(itemResult.correct_answer)} />}
               {itemResult.analysis && <MarkdownContent content={processMathContent(itemResult.analysis)} />}
             </details>}
-            {quoteMessage && <div className="flex gap-3">
-              {[t('补充理由'), t('请复核批改')].map(label => <button type="button" key={label} className="um-inline-practice-text-button"
-                onClick={() => quoteMessage([question.text, t('原答'), draft.answers[question.id], itemResult.feedback]
-                  .filter(Boolean).map(text => '> ' + text.replaceAll('\n', '\n> ')).join('\n') + '\n\n' + label + '：')}>{label}</button>)}
-            </div>}
+            {quoteMessage && <button type="button" className="um-inline-practice-text-button"
+              onClick={() => quoteMessage([question.text, t('原答'), draft.answers[question.id], itemResult.feedback]
+                .filter(Boolean).map(text => '> ' + text.replaceAll('\n', '\n> ')).join('\n') + '\n\n' + t('补充理由') + '：')}>{t('补充理由')}</button>}
+            {(ordinary || payload.learning_task_id) && (itemResult.review ? <details>
+              <summary>{t(itemResult.review.reviewed ? '已复核' : '等待复核')}</summary>
+              <p>{itemResult.review.reason}</p>
+              <p>{t('原评分')} {itemResult.review.original_score}/{itemResult.max_score} · {itemResult.review.original_feedback}</p>
+            </details> : <details key={'review-' + position}>
+              <summary>{t('请复核批改')}</summary>
+              <form onSubmit={event => {
+                event.preventDefault();
+                const reason = String(new FormData(event.currentTarget).get('reason')).trim();
+                if (reason) void amend({ position: submittedPosition, reason });
+              }}>
+                <textarea className="um-inline-practice-input" required name="reason" maxLength={1000}
+                  aria-label={t('复核理由')} placeholder={t('指出对原答的哪一处批改有疑问。')} />
+                <button disabled={submitting} className="um-inline-practice-text-button">{t('提交复核')}</button>
+              </form>
+            </details>)}
           </> : <p>{itemResult?.status === 'failed' ? t('本题批改未完成，可在逐题复盘中重试。') : t('本题正在批改，请稍候。')}</p>}
           <Link className="um-inline-practice-text-button" to={learningUrl(`/tests/results/${draft.examId}`, payload.project_id || null, payload.conversation_id)}>{t('打开逐题复盘')}</Link>
         </>}
     </section>}
-    {payload.learning_task_id && <AnswerAssistance disabled={locked} value={draft.assistance}
-      onChange={assistance => setDraft(previous => ({ ...previous, assistance }))} />}
-    {error && !draft.examId && <p className="um-inline-practice-error" role="alert">{error}</p>}
+    {(ordinary || payload.learning_task_id) && <details>
+      <summary className="text-sm text-muted-foreground">{t(draft.examId ? '核对作答方式' : '作答方式（选填）')}</summary>
+      <AnswerAssistance disabled={submitting || (locked && !graded)} value={draft.assistance}
+        onChange={assistance => draft.examId ? void amend({ assistance }) : setDraft(previous => ({ ...previous, assistance }))} />
+    </details>}
+    {error && <p className="um-inline-practice-error" role="alert">{error}</p>}
     {!draft.examId && submission.isPending && <p>{t('正在读取提交状态…')}</p>}
     {!draft.examId && submission.isError && <p role="alert">{t('暂时无法读取提交状态。')}<button type="button" onClick={() => void submission.refetch()}>{t('重试读取')}</button></p>}
     <footer className="um-inline-practice-footer">

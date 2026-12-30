@@ -265,6 +265,21 @@ class ExamQuestionResult(models.Model):
         ]
 
 
+class PracticeReview(models.Model):
+    result = models.OneToOneField(ExamQuestionResult, on_delete=models.CASCADE, related_name='practice_review')
+    reason = models.TextField('复核理由')
+    original_score = models.FloatField('原分数')
+    original_feedback = models.TextField('原评语', blank=True)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    score = models.FloatField('复核分数', null=True)
+    feedback = models.TextField('复核说明')
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL)
+    reviewed_at = models.DateTimeField(null=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = '随堂练习复核'
+
+
 class MisconceptionMirrorAttempt(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     exam_result = models.ForeignKey(ExamQuestionResult, on_delete=models.SET_NULL, null=True, blank=True)
