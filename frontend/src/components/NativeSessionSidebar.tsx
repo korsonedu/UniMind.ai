@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { notesApi } from '@/lib/notes';
 import type { Material } from './ChatMaterials';
 import api from '@/lib/api';
@@ -46,7 +47,7 @@ export interface ProjectSidebarNavigation {
 type SearchHit = Material & { conversation_id?: string; project_id?: number; block_id?: number; locator?: string; build_id?: string };
 
 interface Props extends SessionSidebarProps {
-  initialInstructions?: string;
+  projectFiles: File[];
   deleteReflow?: RefObject<ListReflowCarry | undefined>;
   claimMenuRequest: (key: string) => boolean;
   projectControls: ConversationProjectControls;
@@ -56,7 +57,7 @@ interface Props extends SessionSidebarProps {
   onUpdate: (session: ConversationSession, patch: ConversationPatch) => Promise<boolean>;
 }
 
-export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, initialInstructions, deleteReflow }: Props) {
+export default function NativeSessionSidebar({ sessions, activeSessionId, thinkingIds, unreadIds, onSelect, onDelete, onNew, projectControls: controls, projectNavigation, onOpenProjectGraph, onNewInProject, onUpdate, claimMenuRequest, projectFiles, deleteReflow }: Props) {
   useLocale();
   const isMobile = useIsMobile();
   const [showProjects, setShowProjects] = useState(false);
@@ -96,7 +97,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [searchOpen, setSearchOpen] = useState(false);
   const results = useRef<HTMLElement>(null);
   const captureResults = useListReflow(isMobile && searchOpen ? results : undefined, query);
-  const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ id?: number; sectionId?: number; name: string; instructions: string; files: File[]; planning?: boolean; closed?: boolean; conversationId?: string; folder?: boolean } | null>(null);
   const saveFolder = useRef<() => Promise<boolean>>(null);
   const [savingProject, setSavingProject] = useState(false);
   const projectNameInput = useRef<HTMLInputElement>(null);
@@ -121,6 +122,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   const [searchParams, setSearchParams] = useSearchParams();
   const personalSpace = isPersonalWorkspace();
   const newAction = searchParams.get('new');
+  const fromChat = searchParams.get('from');
+  const createFrom = (session: ConversationSession) => {
+    const files = personalSpace && session.id === activeSessionId ? projectFiles : [];
+    const name = files[0]?.name.replace(/\.[^.]+$/, '') || session.title || session.label;
+    setSearchOpen(false);
+    setEditing({ conversationId: session.conversationId, name: name.slice(0, 60), instructions: '', files, planning: !personalSpace });
+  };
   const planNewProject = searchParams.get('planning') === '1' || !personalSpace;
   const commitDelete = useEffectEvent(async (target: DeleteTarget) => {
     // Deleting the active project can remount the sidebar in free chat.
@@ -153,11 +161,14 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
     const timer = window.setTimeout(() => {
       if (!claimMenuRequest(location.key)) return;
       if (newAction === 'chat') onNew();
-      else setEditing({ name: '', instructions: initialInstructions || '', files: [], planning: planNewProject });
-      setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); return next; }, { replace: true });
+      else if (fromChat) {
+        if (current?.conversationId === fromChat && !current.projectId) createFrom(current);
+        else toast.error(t('请从当前自由对话新建项目。'));
+      } else setEditing({ name: '', instructions: '', files: [], planning: planNewProject });
+      setSearchParams(previous => { const next = new URLSearchParams(previous); next.delete('new'); next.delete('planning'); next.delete('from'); return next; }, { replace: true });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, initialInstructions]);
+  }, [newAction, location.key, onNew, setSearchParams, claimMenuRequest, planNewProject, fromChat, current, projectFiles]);
   const projectsId = useId();
   // Keep block chats available through the graph, including older sessions matched after loading it.
   const all = sessions
@@ -252,6 +263,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
         <Item disabled={updating || !session.conversationId} onSelect={() => void update(session, { is_archived: !session.isArchived })}>
           <Folder size={15} />{session.isArchived ? t('移出收纳') : t('收纳对话')}</Item>
         <Sub><SubTrigger disabled={updating || controls.error || !session.conversationId || !!session.hasTeaching || !!latestTeaching(session.messages)}><Folder size={15} className="mr-2" />{t('移动到项目')}</SubTrigger><SubContent className="um-native-menu">
+          {!session.projectId && <Item onSelect={() => createFrom(session)}>{t('用这段对话新建项目')}</Item>}
           <Item disabled={!session.projectId} onSelect={() => void update(session, { project_id: null })}>{t('自由对话')}</Item>
           {controls.projects.map(project => <Item key={project.id} disabled={session.projectId === project.id} onSelect={() => { setExpanded(project.id, true); void update(session, { project_id: project.id }); }}>{project.name}</Item>)}
         </SubContent></Sub>
@@ -284,7 +296,9 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
   </li></ContextMenuTrigger><ContextMenuContent className="um-native-menu" onCloseAutoFocus={event => { if (renaming) event.preventDefault(); }}>{sessionActions(session, true)}</ContextMenuContent></ContextMenu>;
   };
   const filePicker = editing && editing.id === undefined && personalSpace &&
-    <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing, files: [...editing.files, ...files] })} />;
+    <SourceFilePicker pending={controls.pending} onUpload={files => setEditing({ ...editing,
+      name: editing.name || files[0]?.name.replace(/\.[^.]+$/, '').slice(0, 60) || '',
+      files: [...editing.files, ...files] })} />;
   const searchDialog = (
       <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
         <Dialog.Trigger asChild><button className="um-agent-icon-button" aria-label={t('搜索对话')} title={t('搜索对话')}><MagnifyingGlass size={isMobile ? 18 : 16} /></button></Dialog.Trigger>
@@ -350,7 +364,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           <ul>{group.map(session => renderSession(session))}</ul>
         </section>)}
         {!ordered.length && <p className="um-agent-empty">{t('暂无历史对话')}</p>}
-      </> : <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: initialInstructions || '', files: [], planning: !personalSpace })}>
+      </> : <ProjectSections controls={controls} onCreateProject={sectionId => setEditing({ sectionId, name: '', instructions: '', files: [], planning: !personalSpace })}>
         {(project, moveMenu, dragHandle) => {
           if (queuedDelete && 'projectId' in queuedDelete && queuedDelete.projectId === project.id)
             return isMobile ? null : <section key={project.id} className="um-agent-project">{deleteFeedback}</section>;
@@ -360,7 +374,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           const contentId = `${projectsId}-${project.id}`;
           const projectSessions = ordered.filter(session => session.projectId === project.id);
           const navigation = projectNavigation?.projectId === project.id ? projectNavigation : undefined;
-          const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id) : undefined);
+          const openGraph = navigation?.onOpenGraph ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : undefined);
           const openIntake = navigation?.onOpenIntake ?? (onOpenProjectGraph ? () => onOpenProjectGraph(project.id, 'graph') : openGraph);
           const entry = <button className="um-learning-project-entry" {...dragHandle} data-session-open={isMobile || !expanded || undefined} title={project.name}
             aria-expanded={isMobile ? undefined : expanded} aria-controls={isMobile ? undefined : contentId} onClick={() => {
@@ -368,7 +382,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               toggle();
               if (expanded || controls.projectId === project.id) return;
             }
-            if (openGraph) openGraph(); else controls.open(project.id);
+            if (onOpenProjectGraph) onOpenProjectGraph(project.id); else controls.open(project.id);
           }} aria-label={t('进入项目：{0}', { 0: project.name })}>{isMobile && <Folder size={16} />}<span>{project.name}</span></button>;
           return <section key={project.id} className="um-agent-project" aria-label={t('项目：{0}', { 0: project.name })}>
             <ProjectMenu>
@@ -469,7 +483,7 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
           if (savingProject) return;
           setSavingProject(true);
           try {
-            const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId) : await controls.update(editing.id, editing.name, editing.instructions);
+            const saved = editing.id === undefined ? await controls.create(editing.name, editing.instructions, !!editing.planning, editing.files, editing.sectionId, editing.conversationId, editing.folder) : await controls.update(editing.id, editing.name, editing.instructions);
             if (saved && (!saveFolder.current || await saveFolder.current())) closeProjectEditor();
           } finally { setSavingProject(false); }
         }}>
@@ -491,9 +505,13 @@ export default function NativeSessionSidebar({ sessions, activeSessionId, thinki
               </ul>}
               {controls.uploadProgress !== null && <SourceUploadProgress percent={controls.uploadProgress} />}
             </fieldset>}
-            {(!isMobile || editing.id !== undefined || initialInstructions || editing.instructions) &&
+            {editing.conversationId && <p className="mb-3 text-sm text-muted-foreground">{t('创建后，这段对话和原有讨论将移入新项目。')}</p>}
+            {editing.id === undefined && !isMobile && personalSpace && window.unimindDesktop?.projectFiles &&
+              <label><input type="checkbox" checked={!!editing.folder} disabled={controls.pending}
+                onChange={event => setEditing({ ...editing, folder: event.target.checked })} />{t('创建后选择并关联本地文件夹')}</label>}
+            {editing.id !== undefined &&
               <label>{t('项目背景与要求（选填）')}<textarea aria-label={t('项目背景与要求')} maxLength={4000} rows={isMobile ? 2 : 3} value={editing.instructions} disabled={controls.pending} onChange={event => setEditing({ ...editing, instructions: event.target.value })} /></label>}
-            {editing.id !== undefined && personalSpace && window.unimindDesktop?.projectFiles &&
+            {editing.id !== undefined && !isMobile && personalSpace && window.unimindDesktop?.projectFiles &&
               <ProjectFolderSettings ref={saveFolder} key={editing.id} projectId={editing.id} disabled={controls.pending || savingProject} />}
           </div>
           <footer>

@@ -161,7 +161,9 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                     grounding = _chat_workbench_grounding(conversation, source_ids)
                     if grounding is not None and (source_ids is not None or grounding.sources):
                         workbench = grounding
-                notes, sources = prepare_note_context(user, bot, conversation_id, message,
+                origin = selected.get('origin', {})
+                only_original = origin.get('action') == 'reply' and origin.get('basis') == 'original'
+                notes, sources = ('', []) if only_original else prepare_note_context(user, bot, conversation_id, message,
                     request.data.get('note_ids'), request.data.get('note_selection', ''),
                     temporary_ids=selected.get('temporary_note_ids', ()))
                 metadata = {**note_message_metadata(notes, sources, request.data.get('note_selection', '')),
@@ -178,6 +180,9 @@ def complete_turn(request, bot, conversation_id, message, emit, *, course_contex
                 if chat_images:
                     metadata['chat_images'] = chat_images
                 if selected:
+                    if passage := selected.get('passage'):
+                        if not workbench or passage['sourceId'] not in workbench.source_versions or ('region' in passage and not chat_images):
+                            raise ValidationError('请在本次项目资料范围内重新选择原文。')
                     resolved = resolve(user, bot.pk, selected)
                     metadata['chat_materials'] = selected
                     metadata['chat_references'] = [{k: v for k, v in ref.items() if k != 'text'}

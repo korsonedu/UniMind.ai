@@ -17,7 +17,7 @@ export interface ConversationProjectControls {
   uploadProgress: number | null;
   error: boolean;
   reload: () => void;
-  create: (name: string, instructions: string, planning: boolean, files: File[], sectionId?: number) => Promise<boolean>;
+  create: (name: string, instructions: string, planning: boolean, files: File[], sectionId?: number, conversationId?: string, folder?: boolean) => Promise<boolean>;
   update: (id: number, name: string, instructions: string) => Promise<boolean>;
   remove: (id: number) => Promise<boolean>;
   saveSection: (name: string, id?: number) => Promise<boolean>;
@@ -75,15 +75,19 @@ export function useConversationProjects(enabled: boolean, projectId: number | nu
 
   return {
     projects, sections, projectId, pending, uploadProgress, error, reload, open: id => { void openProject(id); },
-    create: async (name, instructions, planning, files, sectionId) => {
+    create: async (name, instructions, planning, files, sectionId, conversationId, folder) => {
       if (!name.trim()) return false;
       return mutate(async () => {
         const { data } = await api.post<ConversationProject>('/ai/projects/', {
-          name: name.trim(), instructions: instructions.trim(), planning_enabled: planning, section_id: sectionId,
+          name: name.trim(), instructions: instructions.trim(), planning_enabled: planning, section_id: sectionId, conversation_id: conversationId,
         });
         setProjects(previous => [...previous, data]);
         if (files.length) await uploadFiles(data.id, files);
-        await openProject(data.id, undefined, instructions.trim());
+        if (folder) {
+          try { await window.unimindDesktop?.projectFiles?.({ projectId: data.id, action: 'choose' }); }
+          catch { toast.error(t('项目已创建，文件夹关联失败，可在项目设置中重试。')); }
+        }
+        await openProject(data.id, conversationId);
       }, t('项目保存失败，请重试'));
     },
     update: async (id, name, instructions) => {

@@ -177,6 +177,7 @@ export interface AgentChatLayoutProps {
     graphContext?: string;
     canvas?: React.ReactNode | ((projectTitle: React.ReactNode, controls: ChatComposerControls) => React.ReactNode);
     renderComposer?: (controls: ChatComposerControls) => React.ReactNode;
+    scope?: { excerpt?: { passage?: import('@/types/workbench').SourcePassage; image?: string }; sources: { id: string; title: string }[]; valid: boolean; remove: (id: string) => void; restore: () => void };
     onDraftSent?: () => void;
     mobileLesson?: { title: string; onBack: () => void };
     chatHeader?: React.ReactNode;
@@ -202,6 +203,7 @@ export interface AgentChatLayoutProps {
   sidebar?: (props: {
     claimMenuRequest: (key: string) => boolean;
     projectControls: ConversationProjectControls;
+    projectFiles: File[];
     onNewInProject: (id: number) => void;
     sessions: ConversationSession[];
     activeSessionId: number | null;
@@ -321,6 +323,8 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const [branch, setBranch] = useState<{ excerpt: Excerpt; explain: boolean; scroll: number }>();
   const userId = useAuthStore(state => state.user?.id);
   const draftKey = userId && bot ? recoveryScope(userId, bot.id) + ':' + conversationId : '';
+  const studyRequest = messages.length >= 2 && enableNoteMentions && !projectId && !loading && !branch && messages.at(-1)?.role === 'assistant'
+    && messages.findIndex(row => row.role === 'user' && /(?:想|要|希望|打算|请|帮我).{0,16}(?:系统地?学|学习计划|学习路线|从零学)/.test(row.content)) === messages.length - 2;
   const editKey = draftKey && draftKey + ':edit';
   const [edit, updateEdit] = useState<Origin>();
   const setEdit = (value?: Origin) => { updateEdit(value); saveTabDraft(editKey, value); };
@@ -643,6 +647,7 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
 
   const sessionDirectory = sidebar?.({
     claimMenuRequest,
+    projectFiles: materials.projectFiles,
     projectControls: { ...projectControls, remove: async id => {
       const removed = await projectControls.remove(id);
       if (removed && projectId === id) wrappedReset(false, null);
@@ -661,20 +666,26 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
   const canSend = !!bot && (workbench?.canSend ?? true);
   const sendDraft = (enqueue = false) => {
     if (!canSend || !input.trim() || materials.busy) return;
+    if (workbench?.scope && !workbench.scope.valid) return toast.error(t('本次资料已更新或不可用，请重新选择。'));
     if (loading && !enqueue) chat.stopReply(true);
     followNextReply();
     const context = sidebarChat && workbench?.graphContext;
     const selectionVersion = chat.getSelectionVersion();
-    const attached = { ...materials.payload.chat_materials, ...(edit && { origin: edit }),
+    const excerpt = workbench?.scope?.excerpt;
+    const attached = { ...materials.payload.chat_materials, ...(excerpt && { passage: excerpt.passage }), ...(edit && { origin: edit }),
       ...(noteMentions.temporaryIds.length && { temporary_note_ids: noteMentions.temporaryIds }) };
     void doSend(context ? t('当前知识块「{block}」\n{question}', { block: context, question: input }) : input, false, {
+      workbenchSourceIds: workbench?.scope?.sources.map(row => row.id) ??
+        (edit?.action === 'reply' && edit.basis === 'original' && projectId ? [] : undefined),
       extras: { ...materials.payload,
+        ...(excerpt?.image && { images: [...(materials.payload.images ?? []), { url: excerpt.image, alt: t('原页选区') }] }),
         ...(Object.keys(attached).length > 0 && { chat_materials: attached }) },
       onDraftFailed: () => {
         if (edit) {
           saveTabDraft(editKey, edit);
           if (chat.getSelectionVersion() === selectionVersion) updateEdit(edit);
         }
+        if (chat.getSelectionVersion() === selectionVersion) workbench?.scope?.restore();
         materials.restore();
         noteMentions.restore();
       },
@@ -779,7 +790,12 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
         <option value="latest">{t('结合后续讨论')}</option><option value="original">{t('只看原话')}</option>
       </select>
       <button aria-label={t('取消回复')} onClick={() => setEdit(undefined)}>×</button>
-    </div> : edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
+    </div> : edit && <button className="text-sm text-muted-foreground" onClick={() => setEdit(undefined)}>{t('取消编辑')} ×</button>}{workbench?.scope && <div className="note-mention-chips py-2">
+      {t('本次项目资料仅限')}{workbench.scope.sources.map(row => <button key={row.id} type="button" className="note-mention-chip"
+        aria-label={t('移出本次范围 {0}', { 0: row.title })} onClick={() => workbench.scope?.remove(row.id)}>
+        <span className="max-w-36 truncate">{workbench.scope?.excerpt?.passage?.sourceId === row.id
+          ? workbench.scope.excerpt.passage.quote || t('原页选区') : row.title}</span> ×</button>)}
+    </div>}{materials.panel}{noteMentions.panel}{quotaContact}</>,
     actions: <>{enableNoteMentions && materials.button}{quotaIndicator}{compactSendButton}</>,
   };
   const renderComposer = showWorkbenchCanvas ? undefined : workbench?.renderComposer;
@@ -1108,6 +1124,10 @@ export default function AgentChatLayout(props: AgentChatLayoutProps) {
       <div data-mobile-lesson={!!mobileLesson || undefined} className={cn('max-w-[740px] mx-auto px-6 py-5', appearance === 'native' ? 'um-agent-message-list' : 'space-y-4')}>
         {projectOverview}
         {items}
+        {studyRequest && <Link to={'/xiaoyu?new=project&from=' + conversationId}
+          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-sm text-muted-foreground hover:bg-muted">
+          <Plus size={14} />{t('新建项目，接着系统学')}
+        </Link>}
         {appearance === 'native' && waitingForReply && (
           <ThinkingStatus key={conversationId} thinkingStage={thinkingStage ?? (taskList?.items.length ? 'tools' : null)} />
         )}

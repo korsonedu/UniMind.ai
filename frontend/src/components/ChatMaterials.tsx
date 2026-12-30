@@ -83,6 +83,8 @@ async function imageData(file: File) {
 }
 
 export function useChatMaterials(id: string, mobile: boolean, mention: () => void) {
+  const originals = useRef(new WeakMap<Material, File>());
+  const [sent, setSent] = useState<{ id: string; files: File[] }>();
   const [byChat, setByChat] = useState<Record<string, Material[]>>({});
   const saved = useMemo(() => tabDraft<Material[]>(id, []), [id]);
   const items = byChat[id] ?? saved;
@@ -108,7 +110,9 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
       else {
         const body = new FormData();
         body.append('file', file);
-        add((await api.post<Material>('/ai/chat/document/', body)).data);
+        const { data } = await api.post<Material>('/ai/chat/document/', body);
+        originals.current.set(data, file);
+        add(data);
       }
     } catch (error) { toast.error(normalizeApiError(error, t('文件读取失败')).message); }
     finally { setBusy(false); }
@@ -136,7 +140,13 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
     {items.map((item, i) => <span className="note-mention-chip" key={i}>
       <MaterialPreview item={item} />
       <button aria-label={t('持续引用')} aria-pressed={!!item.pinned} onClick={() =>
-        update(list => list.map(x => x === item ? { ...x, pinned: !x.pinned } : x))}><PushPin size={15} weight={item.pinned ? 'fill' : 'regular'} /></button>
+        update(list => list.map(x => {
+          if (x !== item) return x;
+          const next = { ...x, pinned: !x.pinned };
+          const file = originals.current.get(x);
+          if (file) originals.current.set(next, file);
+          return next;
+        }))}><PushPin size={15} weight={item.pinned ? 'fill' : 'regular'} /></button>
       <button aria-label={t('移除引用 {0}', { 0: item.title })} onClick={() => update(list => list.filter(x => x !== item))}><X size={14} /></button>
     </span>)}
   </div>;
@@ -145,7 +155,12 @@ export function useChatMaterials(id: string, mobile: boolean, mention: () => voi
   const references = items.filter(x => x.kind).map(({ kind, id, version, chunk_id, offset }) => ({ kind, id, version, chunk_id, offset }));
   const payload = { ...(images.length && { images }), ...(documents.length || references.length ? { chat_materials: { documents, references } } : {}) };
   return { panel, button, busy, upload, payload,
-    clear: () => update(list => list.filter(x => x.pinned || !items.includes(x))),
+    projectFiles: sent?.id === id ? sent.files : [],
+    clear: () => {
+      const files = items.flatMap(item => originals.current.get(item) ?? []);
+      if (files.length) setSent({ id, files });
+      update(list => list.filter(x => x.pinned || !items.includes(x)));
+    },
     restore: () => update(list => [...items.filter(x => !x.pinned && !list.includes(x)), ...list]),
   };
 }

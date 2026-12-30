@@ -600,7 +600,7 @@ button.um-wb-dropzone:hover:not(:disabled):not([aria-disabled='true']) { color: 
   accent-color: var(--m-accent);
 }
 [data-mobile-xiaoyu] .um-wb-file-tree .um-wb-source {
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 10px 8px;

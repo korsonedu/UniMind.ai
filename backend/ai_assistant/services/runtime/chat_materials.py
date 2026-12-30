@@ -35,7 +35,17 @@ class Origin(serializers.Serializer):
     excerpt = serializers.CharField(max_length=3000, required=False, allow_blank=True)
 
 
+class Passage(serializers.Serializer):
+    sourceId = serializers.CharField(max_length=36)
+    updated = serializers.CharField(max_length=48)
+    chunkId = serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1, required=False)
+    quote = serializers.CharField(max_length=3000, required=False)
+    pageNumber = serializers.IntegerField(min_value=1, required=False)
+    region = serializers.ListField(child=serializers.FloatField(min_value=0, max_value=1), min_length=4, max_length=4, required=False)
+
+
 class ChatMaterials(serializers.Serializer):
+    passage = Passage(required=False)
     temporary_note_ids = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=2 ** 63 - 1), max_length=30, required=False)
     documents = Document(many=True, max_length=3, required=False)
     references = Reference(many=True, max_length=5, required=False)
@@ -131,6 +141,24 @@ def lookup(user, kind, term='', pk=None, chunk_id=None, offset=0):
 
 def resolve(user, bot_id, materials):
     result = {}
+    if passage := materials.get('passage'):
+        try:
+            source_id = UUID(passage['sourceId'])
+        except ValueError as exc:
+            raise ValidationError('资料标识无效。') from exc
+        source = ProjectSource.objects.filter(pk=source_id, user=user, project__user=user, status='ready').first()
+        if not source or not is_personal_space(user) or source.updated_at != serializers.DateTimeField().run_validation(passage['updated']):
+            raise PermissionDenied('原资料已变更或不可用，请重新选择。')
+        if 'region' in passage:
+            x, y, width, height = passage['region']
+            if (not width or not height or x + width > 1.000001 or y + height > 1.000001
+                    or 'quote' in passage or 'chunkId' in passage):
+                raise ValidationError('请重新框选区域。')
+            if source.source_type not in ('pdf', 'image') or passage.get('pageNumber', 1) > max(1, source.unit_count):
+                raise ValidationError('请重新选择原页。')
+        elif not passage.get('quote') or not source.chunks.filter(pk=passage.get('chunkId'), content__contains=passage['quote']).exists():
+            raise ValidationError('未在原文中找到所选文字。')
+        result['passage'] = {**passage, 'title': source.title}
     if documents := materials.get('documents'):
         result['documents'] = documents
     if origin := materials.get('origin'):

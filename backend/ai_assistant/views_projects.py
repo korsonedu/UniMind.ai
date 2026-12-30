@@ -72,15 +72,24 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 class ProjectCreateSerializer(ProjectSerializer):
     planning_enabled = serializers.BooleanField(write_only=True, default=False)
+    conversation_id = serializers.UUIDField(write_only=True, required=False)
 
     class Meta(ProjectSerializer.Meta):
-        fields = (*ProjectSerializer.Meta.fields, 'planning_enabled')
+        fields = (*ProjectSerializer.Meta.fields, 'planning_enabled', 'conversation_id')
 
     @transaction.atomic
     def create(self, validated_data):
         from .models import ProjectLearning
         enabled = validated_data.pop('planning_enabled')
+        conversation_id = validated_data.pop('conversation_id', None)
         project = super().create(validated_data)
+        if conversation_id:
+            conversation = get_object_or_404(Conversation.objects.select_for_update(), user=project.user,
+                conversation_id=conversation_id, project__isnull=True, bot__is_xiaoyu=True)
+            change = ConversationUpdateSerializer(conversation, data={'project_id': project.pk},
+                                                  partial=True, context=self.context)
+            change.is_valid(raise_exception=True)
+            change.save()
         if enabled:
             ProjectLearning.objects.create(project=project, planning_enabled=True)
         return project

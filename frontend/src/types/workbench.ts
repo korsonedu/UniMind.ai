@@ -34,6 +34,7 @@ export interface ProjectSourceSummary {
   status: ProjectSourceStatus;
   error_message: string;
   is_selected: boolean;
+  is_primary?: boolean;
   summary: string;
   unit_count: number;
   word_count: number;
@@ -72,6 +73,7 @@ export interface WorkbenchCitation extends ChunkLocator {
   index: number;
   source_id: string;
   source_title: string;
+  source_updated_at?: string;
   source_type: ProjectSourceType;
   chunk_id: number;
   quote: string;
@@ -86,7 +88,11 @@ export interface WorkbenchOverview {
   source_signature: string;
 }
 
+export type PageRegion = [number, number, number, number];
+export type SourcePassage = SourceAnchor & { updated: string };
+
 export interface SourceAnchor {
+  region?: PageRegion;
   sourceId: string;
   blockId?: number;
   chunkId?: number;

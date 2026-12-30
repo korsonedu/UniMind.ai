@@ -130,7 +130,7 @@ class ProjectSourceSummarySerializer(serializers.ModelSerializer):
         fields = (
             'id', 'project_id', 'source_type', 'title', 'mime_type', 'file_size', 'source_url',
             'course_id', 'companion_course_id', 'external_key', 'status', 'error_message',
-            'is_selected', 'summary', 'unit_count', 'word_count', 'duration_seconds', 'metadata',
+            'is_selected', 'is_primary', 'summary', 'unit_count', 'word_count', 'duration_seconds', 'metadata',
             'file_preview_url', 'companion_play_url', 'aligned_atom_count', 'build_chunk_count', 'build_char_count',
             'created_at', 'updated_at',
         )
@@ -238,6 +238,7 @@ class ProjectSourceImportSerializer(serializers.Serializer):
 class ProjectSourcePatchSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=240, required=False)
     is_selected = serializers.BooleanField(required=False)
+    is_primary = serializers.BooleanField(required=False)
     action = serializers.ChoiceField(choices=('retry',), required=False)
 
     def validate(self, attrs):

@@ -379,6 +379,8 @@ class ProjectSourceDetailView(ProjectSourceView):
             payload = ProjectSourcePatchSerializer(data=request.data)
             payload.is_valid(raise_exception=True)
             data = payload.validated_data
+            if data.get('is_primary'):
+                data['is_selected'] = True
             retry = data.pop('action', None) == 'retry'
             if retry:
                 self.require_personal_space()

@@ -22,7 +22,7 @@ import { ProjectFileTree, ProjectTreeFileLabel, ProjectTreeFolder } from './Proj
 import { SourceInspectorDrawer } from './SourceInspectorDrawer';
 import { sourceTypeLabel, sourceUnitLabel } from './workbenchSourcePresentation';
 
-export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, activeAnchor, onSelect, onLocateSource, onBack, conversationId, folder, locate }: {
+export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, activeAnchor, onSelect, onLocateSource, onBack, conversationId, folder, locate, turnSources, toggleTurnSource }: {
   projectId: number;
   addOpen: boolean;
   setAddOpen: (open: boolean) => void;
@@ -34,6 +34,8 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
   conversationId: string;
   folder?: ReturnType<typeof useProjectFolder>;
   locate?: string;
+  turnSources: string[];
+  toggleTurnSource: (source: ProjectSourceSummary) => void;
 }) {
   const sources = query.data?.sources ?? [];
   const selectedCount = sources.filter(source => source.is_selected).length;
@@ -131,6 +133,14 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
   function renderSource(source: ProjectSourceSummary, local?: { path: string; title: string; updatedKey?: string }) {
     const queued = deletion.pending?.id === source.id ? deletion.pending : undefined;
     const actionItems = (MenuItem: typeof DropdownMenuItem | typeof ContextMenuItem) => <>
+      {source.status === 'ready' && <>
+        <MenuItem disabled={pending} onSelect={() => void change({ type: 'patch', sourceId: source.id, patch: { is_primary: !source.is_primary } })}>
+          {source.is_primary ? t('取消主要教材') : t('设为主要教材')}
+        </MenuItem>
+        <MenuItem onSelect={() => toggleTurnSource(source)}>
+          {turnSources.includes(source.id) ? t('移出本次范围') : t('加入本次提问范围')}
+        </MenuItem>
+      </>}
       {onLocateSource && source.status === 'ready' && <MenuItem onSelect={() => onLocateSource(source)}>
         {touchSources ? <ListBullets size={15} /> : <Graph size={15} />}{t(touchSources ? '关联章节' : '查看关联知识块')}
       </MenuItem>}
@@ -151,6 +161,8 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
             <div className="um-wb-source-info" data-graph-source={source.status === 'ready' ? source.id : undefined}>
               <button type="button" className="um-wb-source-title" title={source.title} onClick={() => onSelect({ sourceId: source.id })}><ProjectTreeFileLabel title={local?.title ?? source.title} /></button>
               <div className="um-wb-source-meta">
+                {source.is_primary && <span>{t('主要教材')}</span>}
+                {turnSources.includes(source.id) && <span>{t('本次提问')}</span>}
                 {local?.updatedKey && folder && <button type="button" disabled={folder.syncing}
                   onClick={() => void folder.sync(local.updatedKey).catch(err => setError(formatApiErrorToast(err, '上传失败，请重试。')))}>
                   {t('本地已变更 · 更新到项目')}</button>}
@@ -165,10 +177,10 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
                 )}
               </div>
             </div>
-            {!touchSources && <DropdownMenu>
+            <DropdownMenu>
               <DropdownMenuTrigger asChild><button className="um-agent-icon-button" aria-label={t('资料菜单：{0}', { 0: source.title })}><DotsThree size={18} /></button></DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="um-native-menu">{actionItems(DropdownMenuItem)}</DropdownMenuContent>
-            </DropdownMenu>}
+            </DropdownMenu>
           </>}
         </li>
       </ContextMenuTrigger>
@@ -177,7 +189,7 @@ export function WorkbenchSourcesPane({ projectId, query, addOpen, setAddOpen, ac
   }
 
   return <>
-    {activeAnchor && <SourceInspectorDrawer key={activeAnchor.sourceId} mobile={touchSources}
+    {activeAnchor && <SourceInspectorDrawer key={JSON.stringify(activeAnchor)} mobile={touchSources}
       projectId={projectId} activeAnchor={activeAnchor} onBack={onBack} conversationId={conversationId}
       onLocateSource={onLocateSource} summary={sources.find(source => source.id === activeAnchor.sourceId)} />}
     <div className="um-wb-file-tree" inert={!!activeAnchor} hidden={!!activeAnchor && !touchSources}>

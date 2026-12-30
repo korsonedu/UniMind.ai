@@ -22,7 +22,7 @@ import api from '@/lib/api';
 import { toast } from 'sonner';
 import { NoteSources } from '@/pages/notes/NoteSources';
 import { useSystemStore } from '@/store/useSystemStore';
-import type { WorkbenchCitation } from '@/types/workbench';
+import type { SourcePassage, WorkbenchCitation } from '@/types/workbench';
 import { CitationHighlightProvider, CitationPill, type AssetCitation } from './workbench/CitationPill';
 import { WorkbenchCitationContext, stripStreamingCitations, workbenchCitationMarkdown } from './workbench/workbenchCitations';
 
@@ -166,6 +166,9 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
 
   const streamText = streaming && !isUser ? stripStreamingCitations(imageStream?.text ?? msg.content) : msg.content;
   const mobileReply = streaming && native && !isUser && readIsMobile();
+  const passage = (msg.metadata?.chat_materials as { passage?: SourcePassage })?.passage;
+  const original = passage && workbenchContext?.projectSources?.find(row => row.id === passage.sourceId &&
+    row.updated_at === passage.updated && row.status === 'ready');
   const attachments = msg.metadata?.workbench_attachments as ProjectAttachment[] | undefined;
   const showCopy = !isThinking && !streaming && !!msg.content.trim();
   const touch = window.matchMedia('(any-pointer: coarse)').matches;
@@ -289,6 +292,10 @@ const ChatBubble: React.FC<ChatBubbleProps> = React.memo(({
           {isUser && !!attachments?.length && <div className="mt-1.5 flex max-w-full flex-wrap justify-end gap-1.5">
             {attachments.map(source => <ProjectSourceChip key={source.id} source={source} />)}
           </div>}
+          {isUser && passage && (original && workbenchContext
+            ? <button className="block max-w-full truncate text-xs text-primary underline" onClick={() => workbenchContext.onSelect(passage)}>
+              {t('回到原文')} · {passage.quote || original.title}</button>
+            : workbenchContext?.projectSources && <small>{t('原资料已变化或不可用')}</small>)}
           {isUser && <SentMaterials metadata={msg.metadata} />}
           {isUser && <NoteAttachments attachments={msg.metadata?.note_attachments} />}
           {!isUser && !isThinking && <NoteSources sources={msg.metadata?.note_sources} content={msg.content} />}

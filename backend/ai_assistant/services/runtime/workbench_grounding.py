@@ -73,12 +73,12 @@ def active_sources(project, source_ids=None, *, error_field='workbench_source_id
     # Raw source metadata can include the entire transcript or pasted document.
     sources = list(sources.only(
         'id', 'project_id', 'user_id', 'title', 'source_type', 'source_url', 'summary',
-        'unit_count', 'course_id', 'companion_course_id', 'updated_at', 'external_key',
+        'unit_count', 'is_primary', 'course_id', 'companion_course_id', 'updated_at', 'external_key',
     ).annotate(
         video_platform=KeyTextTransform('platform', 'metadata'),
         video_id=KeyTextTransform('external_id', 'metadata'),
         video_part=KeyTextTransform('part', 'metadata'),
-    ).order_by('created_at', 'pk'))
+    ).order_by('-is_primary', '-created_at', 'pk'))
     if source_ids is not None and len(sources) != len(source_ids):
         raise ValidationError({error_field: '资料必须属于当前项目且已就绪。'})
     return sources
@@ -272,6 +272,11 @@ class WorkbenchGrounding:
                 scores[chunk.pk] / maximum + 0.35 * max(0, semantic.get(chunk.pk, 0))
             ))
         matches = [chunk for chunk in ranked if scores[chunk.pk] > 0 or semantic.get(chunk.pk, 0) >= 0.45]
+        # Reserve a place for a relevant primary text without suppressing conflicting sources.
+        primary = next((chunk for chunk in matches if self.sources[chunk.source_id].is_primary), None)
+        if primary is not None:
+            matches.remove(primary)
+            matches.insert(0, primary)
         if include_unmatched and not matches:
             matches = [group[0] for group in self.chunks_by_source.values() if group]
         return matches[:RETRIEVAL_LIMIT]
@@ -358,6 +363,7 @@ class WorkbenchGrounding:
         key = f'{self.aliases[source.pk]}#C{chunk.chunk_index}'
         citation = {
             'cite_key': key, 'source_id': str(source.pk), 'source_title': source.title,
+            'source_updated_at': source.updated_at.isoformat(),
             'source_type': source.source_type, 'chunk_id': chunk.pk, 'chunk_index': chunk.chunk_index,
             'anchor_type': chunk.anchor_type, 'locator_label': chunk.locator_label,
             'heading': chunk.heading, 'quote': original.strip()[:300],
@@ -383,7 +389,7 @@ class WorkbenchGrounding:
         manifest = {
             pk: {
                 'alias': self.aliases[pk], 'source_id': str(pk), 'title': source.title,
-                'type': source.source_type, 'unit_count': source.unit_count,
+                'type': source.source_type, 'unit_count': source.unit_count, 'primary': source.is_primary,
                 'chunk_count': 0, 'headings': [],
             }
             for pk, source in self.sources.items()

@@ -4,7 +4,7 @@ import { t } from '@/i18n';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MobileDismissHandle } from '@/components/MobileDismissHandle';
 import { sourceIsProcessing, useWorkbenchSourceDetail } from '@/lib/workbenchApi';
-import type { ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
+import type { PageRegion, ProjectSourceSummary, SourceAnchor } from '@/types/workbench';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { WorkbenchCitationContext, type GraphPassage } from './workbenchCitations';
 import { WorkbenchPlaybackLink } from './WorkbenchPlaybackLink';
@@ -22,14 +22,62 @@ function PdfPreview({ path, page, title }: { path: string; page: number; title: 
   </div>;
 }
 
-function ImagePreview({ path, title }: { path: string; title: string }) {
+function ImagePreview({ path, title, page = 1 }: { path: string; title: string; page?: number }) {
+  const context = useContext(WorkbenchCitationContext);
+  const anchor = context?.readerAnchor;
+  const source = context?.projectSources?.find(row => row.id === anchor?.sourceId);
+  const [drawing, setDrawing] = useState(false);
+  const start = useRef<[number, number] | null>(null);
+  const [box, setBox] = useState<PageRegion>();
+  const region = box ?? (page === anchor?.pageNumber ? anchor.region : undefined);
   const { url, retry } = useWorkbenchBlob(path);
   if (url === null) return <button className="um-agent-button" onClick={retry}>{t('原文件加载失败，重试')}</button>;
   if (!url) return <p className="um-wb-muted" role="status">{t('正在打开图片…')}</p>;
-  return <img className="um-wb-image-preview" src={url} alt={title} />;
+  const point = (event: React.PointerEvent<HTMLImageElement>): [number, number] => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const clamp = (value: number) => Math.max(0, Math.min(1, value));
+    return [clamp((event.clientX - rect.left) / rect.width), clamp((event.clientY - rect.top) / rect.height)];
+  };
+  return <div className="relative w-full">
+    <img className="um-wb-image-preview" style={{ maxHeight: 'none', touchAction: drawing ? 'none' : 'auto', cursor: drawing ? 'crosshair' : undefined }}
+      draggable={false} src={url} alt={title}
+      onPointerDown={event => {
+        if (!drawing) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        start.current = point(event);
+        setBox(undefined);
+      }}
+      onPointerMove={event => {
+        if (!start.current) return;
+        const [x, y] = start.current;
+        const [u, v] = point(event);
+        setBox([Math.min(x, u), Math.min(y, v), Math.abs(u - x), Math.abs(v - y)]);
+      }}
+      onPointerCancel={() => { start.current = null; setBox(undefined); }}
+      onPointerUp={event => {
+        if (!start.current || !source) return;
+        start.current = null;
+        if (!box || box[2] < .01 || box[3] < .01) return;
+        const img = event.currentTarget;
+        const [x, y, width, height] = box;
+        const w = width * img.naturalWidth, h = height * img.naturalHeight;
+        const canvas = document.createElement('canvas');
+        const scale = Math.min(1, 1400 / Math.max(w, h));
+        canvas.width = Math.ceil(w * scale);
+        canvas.height = Math.ceil(h * scale);
+        canvas.getContext('2d')!.drawImage(img, x * img.naturalWidth, y * img.naturalHeight, w, h, 0, 0, canvas.width, canvas.height);
+        context?.ask?.({ sourceId: source.id, updated: source.updated_at, pageNumber: page, region: box }, canvas.toDataURL('image/jpeg', .85));
+        setDrawing(false);
+      }} />
+    {region && <div className="pointer-events-none absolute border-2 border-primary bg-primary/10" style={{
+      left: region[0] * 100 + '%', top: region[1] * 100 + '%', width: region[2] * 100 + '%', height: region[3] * 100 + '%',
+    }} />}
+    {source?.status === 'ready' && context?.ask && <button type="button" className="absolute right-1 top-1 rounded-md border bg-background/95 p-1 text-xs"
+      onClick={() => { setDrawing(!drawing); setBox(undefined); }}>{drawing ? t('取消框选') : t('框选提问')}</button>}
+  </div>;
 }
 
-function MobilePdf({ path, count, page }: { path: string; count: number; page: number }) {
+function PageImages({ path, count, page }: { path: string; count: number; page: number }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(new Set<number>());
   useEffect(() => {
@@ -54,11 +102,11 @@ function MobilePdf({ path, count, page }: { path: string; count: number; page: n
 
   return <div ref={scroller} className="um-source-pages">
     {Array.from({ length: count }, (_, i) => i + 1).map(number =>
-      <div key={number} data-page={number} onLoad={event => {
+      <div key={number} style={{ aspectRatio: '1 / 1.414' }} data-page={number} onLoad={event => {
         const image = event.target as HTMLImageElement;
         event.currentTarget.style.aspectRatio = `${image.naturalWidth} / ${image.naturalHeight}`;
       }}>
-        {visible.has(number) && <ImagePreview path={`${path}?page=${number}`} title={t('第 {0} 页', { 0: number })} />}
+        {visible.has(number) && <ImagePreview page={number} path={`${path}?page=${number}`} title={t('第 {0} 页', { 0: number })} />}
       </div>)}
   </div>;
 }
@@ -83,6 +131,20 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
     || (summary.source_type === 'pdf' && summary.unit_count > 0 && !needsPage));
   const detail = useWorkbenchSourceDetail(directFile ? undefined : projectId, activeAnchor.sourceId, summary);
   const source = detail.data;
+  const [pages, setPages] = useState(!mobile && !!activeAnchor.region);
+  const [selection, setSelection] = useState<{ chunkId: number; quote: string }>();
+  useEffect(() => {
+    const read = () => {
+      const range = window.getSelection();
+      const quote = range?.toString().trim();
+      const node = range?.anchorNode?.parentElement?.closest<HTMLElement>('[data-graph-chunk]');
+      if (!quote || !node || node.dataset.sourceId !== activeAnchor.sourceId || !node.contains(range?.focusNode ?? null)) return setSelection(undefined);
+      const chunkId = Number(node.dataset.graphChunk);
+      if (source?.chunks.some(row => row.id === chunkId && row.content.includes(quote))) setSelection({ chunkId, quote });
+    };
+    document.addEventListener('selectionchange', read);
+    return () => document.removeEventListener('selectionchange', read);
+  }, [source, activeAnchor.sourceId]);
   const [previewChoice, setPreviewChoice] = useState<{ anchor: SourceAnchor; pdf: boolean }>();
   const backButton = useRef<HTMLButtonElement>(null);
   const activeChunkRef = useRef<HTMLElement>(null);
@@ -163,12 +225,24 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
       </WorkbenchPlaybackLink>}
     </div>
   </>;
+  const questions = citations?.passageQuestions?.filter(row => row.passage.sourceId === entry?.id && row.passage.updated === entry?.updated_at);
+  const history = !!questions?.length && <details className="px-3 py-1 text-sm">
+    <summary>{t('本对话中的原文提问')} · {questions.length}</summary>
+    {questions.map(row => <button className="block w-full truncate py-1 text-left" key={row.id} onClick={() => citations?.revisit?.(row.id)}>
+      {row.passage.quote || t('第 {0} 页', { 0: row.passage.pageNumber })} · {row.text}</button>)}
+  </details>;
   const reader = <>
     {header}
+    {!mobile && history}
+    {!mobile && pdfPath && !!source?.unit_count && <button className="um-agent-button" onClick={() => setPages(!pages)}>
+      {pages ? t('退出原页框选') : t('原页框选')}</button>}
+    {selection && source && citations?.ask && <button className="um-agent-button" onMouseDown={event => event.preventDefault()}
+      onClick={() => citations.ask?.({ sourceId: source.id, updated: source.updated_at, ...selection })}>{t('选段提问')}</button>}
     <div className="um-wb-reader-content">
       {detail.isPending && <p className="um-wb-muted" role="status"><Spinner size={16} className="um-wb-spin" />{t('正在读取资料…')}</p>}
       {detail.isError && <button className="um-agent-button" onClick={() => void detail.refetch()}>{t('资料读取失败，重试')}</button>}
-      {preview && pdfPath && source
+      {pages && pdfPath && source ? <PageImages path={pdfPath} count={source.unit_count} page={page} />
+        : preview && pdfPath && source
         ? <PdfPreview path={pdfPath} page={page} title={source.title} />
         : source && <>
           {source.source_type === 'image' && source.file_preview_url &&
@@ -218,9 +292,10 @@ export function SourceInspectorDrawer({ projectId, activeAnchor, summary, conver
           <button type="button" aria-label={t('返回资料列表')} onClick={onBack}><ArrowLeft size={21} /></button>
           <Dialog.Title>{title}</Dialog.Title>
         </header>
+        {history}
         {topPlayback && <WorkbenchPlaybackLink href={topPlayback}>{t('去伴学观看')}</WorkbenchPlaybackLink>}
         {pdfPath && entry && entry.unit_count > 0 && (directFile || source)
-          ? <MobilePdf path={pdfPath} count={entry.unit_count} page={page} />
+          ? <PageImages path={pdfPath} count={entry.unit_count} page={page} />
           : entry?.source_type === 'image' && entry.file_preview_url
             ? <div className="um-wb-reader-content"><ImagePreview path={entry.file_preview_url} title={title} /></div>
             : reader}

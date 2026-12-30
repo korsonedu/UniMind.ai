@@ -26,7 +26,7 @@ export async function uploadWorkbenchSources(projectId: number, files: File[], o
   return data.sources;
 }
 
-type SourcePatch = { title: string } | { is_selected: boolean } | { action: 'retry' };
+type SourcePatch = { is_primary: boolean } | { title: string } | { is_selected: boolean } | { action: 'retry' };
 export type SourceChange =
   | { type: 'upload'; files: File[]; onProgress: (percent: number) => void }
   | { type: 'import'; input: SourceImport }
