@@ -633,7 +633,7 @@ def test_ulr_general_chat_can_discover_tools_and_resume_with_notes(auth_client, 
         response = auth_client.post('/api/ai/chat/stream/', {'bot_id': bot.pk, 'conversation_id': conversation_id,
             'request_id': str(uuid4()), 'message': '开计划'}, format='json')
         entry = async_to_sync(consume)(response)[-1]
-        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == '/xiaoyu?new=project&planning=1'
+        assert entry['metadata']['dsh_cards'][0]['payload']['cta']['link'] == f'/xiaoyu?new=project&planning=1&from={conversation_id}'
         assert provider.call_count == 6
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == 4
 
@@ -2130,7 +2130,9 @@ def test_ulr_practice_program_binds_the_exact_point_and_keeps_the_question_out_o
                     assert auth_client.post(submit_url, submission, format='json').data == submitted.data
                     assert auth_client.get(exam_url).data['total_score'] == 10
                     replay_dispatch.assert_not_called()
-            assert auth_client.get(recover_url).data == {'exam_id': exam_id, 'answers': [{'position': 1, 'answer': 'B'}]}
+            assert auth_client.get(recover_url).data == {
+                'exam_id': exam_id, 'answers': [{'position': 1, 'answer': 'B'}], 'assistance': 'unknown', 'continuation': None,
+            }
             assert QuizExam.objects.count() == 1
     assert WeeklyAIUsage.objects.get(user=user).ai_calls == int(not rejected_before_card) + (5 if withdraw is None else 0)
 
@@ -2846,7 +2848,7 @@ def test_ulr_project_plan_commits_with_the_answer_and_still_requires_confirmatio
         functions = {tool['function']['name']: tool['function'] for tool in kwargs['tools']}
         assert functions.keys() == {'plan_learning_project', 'read_learning_source'}
         fields = functions['plan_learning_project']['parameters']['properties']
-        assert fields.keys() == args.keys() and fields['stages']['items']['properties'].keys() == stage.keys()
+        assert fields.keys() == args.keys() and fields['stages']['items']['properties'].keys() == stage.keys() | {'priority'}
         return {'choices': [{'finish_reason': 'tool_calls', 'message': {'tool_calls': [{
             'id': 'plan', 'type': 'function', 'function': {'name': 'plan_learning_project', 'arguments': json.dumps(args)},
         }]}}]}

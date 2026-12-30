@@ -76,7 +76,7 @@ class ProjectLearningSmoke(APITestCase):
         self.make_plan()
         self.client.patch(self.url, {'action': 'reminders', 'enabled': True, 'revision': 1}, format='json')
         review = timezone.now() + timedelta(days=3)
-        completed = self.client.patch(self.url, {'action': 'complete', 'revision': 2, 'review_at': review.isoformat()}, format='json')
+        completed = self.client.patch(self.url, {'action': 'complete', 'outcome': 'achieved', 'revision': 2, 'review_at': review.isoformat()}, format='json')
         self.assertEqual(completed.status_code, 200, completed.data)
         self.assertEqual(completed.data['status'], 'completed')
         self.assertEqual(completed.data['followup_at'], review)
@@ -111,7 +111,14 @@ class ProjectLearningSmoke(APITestCase):
         result = execute_tool(self.user, 'plan_learning_project', {'revision': 0, 'plan': self.plan,
             'next_action': '解释一个具体例子', 'reason': '先从概念开始', 'major_change': False}, version, chat_context=self.context)
         self.assertNotIn('error', result)
-        arguments = {'revision': 1, 'observation': '能说出单值对应关系，还需用新例子检验', 'feedback': '已经说清基本条件，下一步看新例子。',
+        self.state.refresh_from_db()
+        self.assertTrue(self.state.pending_plan)
+        accepted = self.client.patch(self.url, {'action': 'accept', 'revision': self.state.revision}, format='json')
+        self.assertEqual(accepted.status_code, 200, accepted.data)
+        self.message = AIChatMessage.objects.create(user=self.user, bot=self.bot, conversation_id=self.conversation.conversation_id,
+            role='user', content='每个输入都应该有唯一的输出。')
+        self.context['message_id'] = self.message.pk
+        arguments = {'revision': accepted.data['revision'], 'observation': '能说出单值对应关系，还需用新例子检验', 'feedback': '已经说清基本条件，下一步看新例子。',
             'assistance': 'independent', 'strategy': '让用户先解释再给变式', 'next_action': '判断另一个关系是否构成函数'}
         result = execute_tool(self.user, 'record_learning_progress', arguments, version, chat_context=self.context)
         self.assertNotIn('error', result)

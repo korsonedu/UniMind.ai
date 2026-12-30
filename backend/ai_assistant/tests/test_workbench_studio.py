@@ -5,9 +5,12 @@ from unittest.mock import Mock
 import pytest
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.test import APIClient
 
 from ai_assistant.models import ConversationProject, ProjectSource, ProjectSourceChunk, ProjectStudioArtifact
+from ai_assistant.serializers_workbench import StudioCreateSerializer
+from ai_assistant.services.runtime.workbench_studio import generate_studio_artifact
 from ai_engine.service import AICallError, AIEngine
 from notes.models import Note, Notebook
 from users.learning import get_weekly_quota_config, usage_info
@@ -83,11 +86,26 @@ def model(monkeypatch):
     return mock
 
 
+def _legacy_artifact(project, **options):
+    serializer = StudioCreateSerializer(data={'kind': 'flashcards', **options})
+    serializer.is_valid(raise_exception=True)
+    return generate_studio_artifact(project, **serializer.validated_data)
+
+
 def _generate(client, project, kind, **options):
-    response = client.post(_url(project), {'kind': kind, **options}, format='json')
-    assert response.status_code == 201, response.data
+    artifact = _legacy_artifact(project, kind=kind, **options)
+    response = client.get(_url(project, artifact.pk))
+    assert response.status_code == 200, response.data
     assert response.data['status'] == 'ready', response.data
     return response.data
+
+
+def test_retired_flashcards_do_not_generate_or_charge(auth_client, studio, model):
+    project, _ = studio
+    assert auth_client.post(_url(project), {'kind': 'flashcards'}, format='json').status_code == 410
+    model.assert_not_called()
+    assert not project.studio_artifacts.exists()
+    assert not AIUsageReservation.objects.filter(user=project.user).exists()
 
 
 @pytest.mark.parametrize('kind', ['flashcards'])
@@ -129,10 +147,10 @@ def test_explicit_selection_rejects_unready_and_foreign_sources(auth_client, stu
     other = ConversationProject.objects.create(user=project.user, name='另一个项目')
     other_source, _ = _source(other, 'text', '其他项目资料', 0, 'section', '正文', '其他项目内容')
     for ids in ([], ['invalid'], [str(pending.pk)], [str(other_source.pk)], [str(empty.pk)]):
-        response = auth_client.post(_url(project), {'kind': 'flashcards', 'source_ids': ids}, format='json')
-        assert response.status_code == 400, response.data
-    response = auth_client.post(_url(other), {'kind': 'flashcards', 'source_ids': [str(source.pk)]}, format='json')
-    assert response.status_code == 400
+        with pytest.raises(ValidationError):
+            _legacy_artifact(project, source_ids=ids)
+    with pytest.raises(ValidationError):
+        _legacy_artifact(other, source_ids=[str(source.pk)])
     assert not project.studio_artifacts.exists()
     model.assert_not_called()
 
@@ -146,13 +164,15 @@ def test_explicit_selection_rejects_unready_and_foreign_sources(auth_client, stu
 def test_generation_requires_ready_selection_and_available_quota(auth_client, studio, model):
     project, _ = studio
     project.workbench_sources.update(is_selected=False)
-    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
-    assert response.status_code == 400 and 'source_ids' in response.data
+    with pytest.raises(ValidationError) as error:
+        _legacy_artifact(project)
+    assert 'source_ids' in error.value.detail
     project.workbench_sources.update(is_selected=True)
     config = get_weekly_quota_config()
     config.experience_calls = 0
     config.save(update_fields=['experience_calls'])
-    assert auth_client.post(_url(project), {'kind': 'flashcards'}, format='json').status_code == 403
+    with pytest.raises(PermissionDenied):
+        _legacy_artifact(project)
     assert not project.studio_artifacts.exists()
     assert not AIUsageReservation.objects.filter(user=project.user).exists()
     model.assert_not_called()
@@ -178,9 +198,8 @@ def test_failed_generation_is_persisted_and_releases_quota(auth_client, studio, 
     project, _ = studio
     model.side_effect = None
     model.return_value = invalid_output
-    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
-    assert response.status_code == 201
-    artifact = auth_client.get(_url(project, response.data['id'])).data
+    saved = _legacy_artifact(project)
+    artifact = auth_client.get(_url(project, saved.pk)).data
     assert artifact['status'] == 'failed' and artifact['error_message']
     assert artifact['citations'] == [] and artifact['content_markdown'] == ''
     assert AIUsageReservation.objects.get(user=project.user).status == 'released'
@@ -196,8 +215,8 @@ def test_deleting_a_generating_artifact_prevents_publication_and_charge(auth_cli
         return {'cards': [dict(front='题', back='答', hint='提示', cite_key='S1#C2')] * 10}
 
     model.side_effect = delete_during_generation
-    response = auth_client.post(_url(project), {'kind': 'flashcards'}, format='json')
-    assert response.status_code == 404
+    with pytest.raises(NotFound):
+        _legacy_artifact(project)
     assert not project.studio_artifacts.exists()
     assert AIUsageReservation.objects.get(user=project.user).status == 'released'
     assert usage_info(project.user)['used'] == 0

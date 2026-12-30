@@ -18,7 +18,9 @@ def test_exam_submission_restores_only_the_owners_saved_answers(auth_client, use
     url = f'/api/quizzes/submissions/{submission_id}/'
     response = auth_client.get(url)
     assert response.status_code == 200
-    assert response.json() == {'exam_id': exam.pk, 'answers': [{'position': 1, 'answer': '越敏感'}]}
+    assert response.json() == {
+        'exam_id': exam.pk, 'answers': [{'position': 1, 'answer': '越敏感'}], 'assistance': None, 'continuation': None,
+    }
     assert APIClient().get(url).status_code == 401
     other = type(user).objects.create_user(username='other-submission-owner')
     CourseStudentStatus.objects.create(user=other, is_course_student=True)
